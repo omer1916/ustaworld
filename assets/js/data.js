@@ -1,4 +1,4 @@
-/* Bağlantı · Etkinlik Portalı — demo verisi
+/* Ustaworld · Etkinlik Portalı — demo verisi
    Tüm veriler örnek amaçlıdır; gerçek kişi ve kurumları temsil etmez. */
 (function () {
   const MIN = 60 * 1000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -18,17 +18,24 @@
       me: 'u0',
 
       users: {
-        u0: { id: 'u0', name: 'Selin Koç', handle: 'selinkoc', city: 'Bursa', hue: 0, bio: 'Doğa yürüyüşü, fotoğraf ve iyi kahve. Hafta sonları rotadayım.', joined: '2024', dept: 'Uludağ Üni. · İşletme', tags: ['tg5', 'tg6'] },
-        u1: { id: 'u1', name: 'Deniz Yılmaz', handle: 'denizy', city: 'Bursa', hue: 1, bio: 'Kod & Kahve topluluk yöneticisi.', dept: 'Bursa Teknik Üni. · Bilgisayar Müh.', tags: ['tg1', 'tg2'] },
-        u2: { id: 'u2', name: 'Ece Demir', handle: 'ecedemir', city: 'Bursa', hue: 2, bio: 'Doğa fotoğrafçısı.', dept: 'Uludağ Üni. · Biyoloji' },
-        u3: { id: 'u3', name: 'Ayşe Kaya', handle: 'aysekaya', city: 'Bursa', hue: 3, bio: 'Doğa ve Kamp topluluğu moderatörü.', title: 'X Topluluğu Moderatörü', dept: 'Uludağ Üni. · Orman Müh.', tags: ['tg5'] },
-        u4: { id: 'u4', name: 'Mert Arslan', handle: 'mertarslan', city: 'İstanbul', hue: 4, bio: 'Bisiklet ve şehir rotaları.', dept: 'Uludağ Üni. · Bilgisayar Müh.', tags: ['tg1'] },
-        u5: { id: 'u5', name: 'Can Öztürk', handle: 'canozturk', city: 'Bursa', hue: 5, bio: 'Müzik atölyesi gitaristi.', dept: 'Uludağ Üni. · Müzik Öğretmenliği' },
+        u0: { id: 'u0', name: 'Selin Koç', handle: 'selinkoc', city: 'Bursa', hue: 0, bio: 'Doğa yürüyüşü, fotoğraf ve iyi kahve. Hafta sonları rotadayım.', joined: '2024', dept: 'Uludağ Üni. · İşletme', tags: ['tg5', 'tg6'], studentNo: '032190011' },
+        u1: { id: 'u1', name: 'Deniz Yılmaz', handle: 'denizy', city: 'Bursa', hue: 1, bio: 'Kod & Kahve topluluk yöneticisi.', dept: 'Bursa Teknik Üni. · Bilgisayar Müh.', tags: ['tg1', 'tg2'], studentNo: '21360812' },
+        u2: { id: 'u2', name: 'Ece Demir', handle: 'ecedemir', city: 'Bursa', hue: 2, bio: 'Doğa fotoğrafçısı.', dept: 'Uludağ Üni. · Biyoloji', studentNo: '032180077' },
+        u3: { id: 'u3', name: 'Ayşe Kaya', handle: 'aysekaya', city: 'Bursa', hue: 3, bio: 'Doğa ve Kamp topluluğu moderatörü.', title: 'X Topluluğu Moderatörü', dept: 'Uludağ Üni. · Orman Müh.', tags: ['tg5'], studentNo: '032170034' },
+        u4: { id: 'u4', name: 'Mert Arslan', handle: 'mertarslan', city: 'İstanbul', hue: 4, bio: 'Bisiklet ve şehir rotaları.', dept: 'Uludağ Üni. · Bilgisayar Müh.', tags: ['tg1'], studentNo: '032190045' },
+        u5: { id: 'u5', name: 'Can Öztürk', handle: 'canozturk', city: 'Bursa', hue: 5, bio: 'Müzik atölyesi gitaristi.', dept: 'Uludağ Üni. · Müzik Öğretmenliği', studentNo: '21110423' },
         u6: { id: 'u6', name: 'Zeynep Aydın', handle: 'zeynepaydin', city: 'İzmir', hue: 1, bio: 'Gönüllü Eller koordinatörü.', dept: 'Ege Üni. · Sosyal Hizmet', grad: true, gradYear: '2021', gradVerified: true },
-        u7: { id: 'u7', name: 'Burak Şahin', handle: 'buraksahin', city: 'Bursa', hue: 2, bio: 'Kampçı, ekipman meraklısı.', dept: 'Bursa Teknik Üni. · Makine Müh.', tags: ['tg5', 'tg6', 'tg1', 'tg2', 'tg4'] },
-        u8: { id: 'u8', name: 'Elif Çelik', handle: 'elifcelik', city: 'Ankara', hue: 3, bio: 'Fotoğraf kulübü üyesi.', dept: 'Bursa Teknik Üni. · Peyzaj Mimarlığı' },
-        u9: { id: 'u9', name: 'Kaan Erdem', handle: 'kaanerdem', city: 'Bursa', hue: 4, bio: 'Yazılım geliştirici.', dept: 'Uludağ Üni. · Yazılım Müh.', tags: ['tg1'] }
+        u7: { id: 'u7', name: 'Burak Şahin', handle: 'buraksahin', city: 'Bursa', hue: 2, bio: 'Kampçı, ekipman meraklısı.', dept: 'Bursa Teknik Üni. · Makine Müh.', tags: ['tg5', 'tg6', 'tg1', 'tg2', 'tg4'], studentNo: '21360890' },
+        u8: { id: 'u8', name: 'Elif Çelik', handle: 'elifcelik', city: 'Ankara', hue: 3, bio: 'Fotoğraf kulübü üyesi.', dept: 'Bursa Teknik Üni. · Peyzaj Mimarlığı', studentNo: '22051017' },
+        u9: { id: 'u9', name: 'Kaan Erdem', handle: 'kaanerdem', city: 'Bursa', hue: 4, bio: 'Yazılım geliştirici.', dept: 'Uludağ Üni. · Yazılım Müh.', tags: ['tg1'], studentNo: '21360859' }
       },
+
+      // Akademisyenler: site yöneticisi sisteme ekler; danışmanı oldukları toplulukların liderini öğrenci
+      // numarasıyla atar, gerekirse topluluğu siler. "demo" işaretli kayıt, demodaki akademisyen rolüdür.
+      academics: [
+        { id: 'ak1', title: 'Prof. Dr.', name: 'Hülya Tan', email: 'hulya.tan@ornek.edu.tr', dept: 'Uludağ Üni. · Orman Müh.', communities: ['doga', 'foto', 'muzik'], demo: true, ts: ago(90000) },
+        { id: 'ak2', title: 'Dr. Öğr. Üyesi', name: 'Emre Kılıç', email: 'emre.kilic@ornek.edu.tr', dept: 'Bursa Teknik Üni. · Bilgisayar Müh.', communities: ['kodkahve', 'bisiklet'], ts: ago(80000) }
+      ],
 
       communities: {
         doga: {
@@ -125,7 +132,15 @@
         { id: 'e4', title: 'Mudanya Sahil Turu', communities: ['bisiklet'], start: inDays(6, 8), location: 'Mudanya İskele', category: 'Spor', going: 35, capacity: 50, attending: false, interested: false, sponsors: ['pedal'], scene: 'sea', desc: '42 km’lik sahil turu. Orta seviye kondisyon gerektirir. Kask zorunlu.' },
         { id: 'e5', title: 'Foto Yürüyüşü: Tarihi Çarşı', communities: ['foto', 'kodkahve'], start: inDays(12, 11), location: 'Koza Han, Osmangazi', category: 'Sanat', going: 22, capacity: 30, attending: false, interested: false, sponsors: ['kitabevi'], scene: 'city', desc: 'Tarihi çarşıda sokak fotoğrafçılığı yürüyüşü ve kahve molası. Ortak etkinlik.' },
         { id: 'e6', title: 'Kışlık Mont Toplama Günü', communities: ['gonullu'], start: inDays(15, 10), location: 'Konak Meydanı, İzmir', category: 'Gönüllülük', going: 57, capacity: 100, attending: false, interested: false, sponsors: [], scene: 'volunteer', desc: 'Toplanan montlar köy okullarına ulaştırılacak.' },
-        { id: 'e7', title: 'Ekim Gece Yürüyüşü', communities: ['doga'], start: inDays(-20, 21), location: 'Saitabat Şelalesi', category: 'Kamp', going: 46, capacity: 50, attending: true, interested: false, sponsors: [], scene: 'forest', desc: 'Geçmiş etkinlik.' }
+        { id: 'e7', title: 'Ekim Gece Yürüyüşü', communities: ['doga'], start: inDays(-20, 21), location: 'Saitabat Şelalesi', category: 'Kamp', going: 46, capacity: 50, attending: true, interested: false, sponsors: [], scene: 'forest', desc: 'Dolunay altında rehberli gece yürüyüşü. Geçmiş etkinlik.', ratings: [
+          { id: 'rt1', user: 'u7', stars: 5, text: 'Rehberlik çok iyiydi, güvenlik notları tam zamanındaydı. Teşekkürler!', ts: ago(28000) },
+          { id: 'rt2', user: 'u2', stars: 4, text: 'Manzara harikaydı, dönüş biraz geç oldu ama keyifliydi.', ts: ago(27200) },
+          { id: 'rt3', user: 'u4', stars: 5, text: '', ts: ago(26500) },
+          { id: 'rt4', user: 'u3', stars: 4, text: 'Katılım yüksekti; bir sonraki sefere iki gruba bölmek daha iyi olabilir.', ts: ago(25800) }
+        ], social: [
+          { id: 'sm1', net: 'instagram', url: 'https://www.instagram.com/p/DogaKampGeceYuruyusu/', by: 'u3', ts: ago(27500) },
+          { id: 'sm2', net: 'youtube', url: 'https://www.youtube.com/watch?v=dogakamp-ekim', by: 'u3', ts: ago(27000) }
+        ] }
       ],
 
       posts: [
@@ -151,9 +166,9 @@
         { id: 'fb1', from: 'u3', role: 'moderator', community: 'doga', category: 'Öneri', subject: 'Kayıt formuna dosya alanı', text: 'Kış kampı kayıtlarında sağlık raporu istiyoruz. Formda dosya yükleme alanı olursa üyelerden ayrıca e-posta ile istemek zorunda kalmayız.', ts: ago(600), status: 'open', reply: '' }
       ],
       needs: [
-        { id: 'n1', community: 'doga', title: '40 adet uyku tulumu', category: 'Ürün', desc: 'Kış kampına ilk kez katılacak üyeler için -10°C konforlu uyku tulumu.', goal: 40, progress: 26, deadline: inDays(10), supporters: ['zirve'], pledges: [{ id: 'pl1', page: 'zirve', amount: 6, kind: 'Ürün desteği', note: 'Cuma günü dernek adresine kargoyla teslim edilecek.', ts: ago(90), status: 'pending' }] },
+        { id: 'n1', community: 'doga', title: '40 adet uyku tulumu', category: 'Ürün', desc: 'Kış kampına ilk kez katılacak üyeler için -10°C konforlu uyku tulumu.', goal: 40, progress: 26, deadline: inDays(10), supporters: ['zirve'], pledges: [{ id: 'pl0a', page: 'zirve', amount: 20, kind: 'Ürün desteği', note: 'İlk parti uyku tulumu.', ts: ago(31000), status: 'approved', approved: 20, decided: ago(30000) }, { id: 'pl1', page: 'zirve', amount: 6, kind: 'Ürün desteği', note: 'Cuma günü dernek adresine kargoyla teslim edilecek.', ts: ago(90), status: 'pending' }] },
         { id: 'n2', community: 'muzik', title: 'Taşınabilir ses sistemi', category: 'Ekipman', desc: 'Açık sahne gecelerinde kullanılacak 2 hoparlör ve mikser.', goal: 1, progress: 0, deadline: inDays(14), supporters: [] },
-        { id: 'n3', community: 'kodkahve', title: 'Meetup mekânı ve ikram', category: 'Mekân', desc: 'Ayda bir 60 kişilik buluşma için mekân ve kahve ikramı.', goal: 12, progress: 9, deadline: inDays(30), supporters: ['kuzey'], pledges: [{ id: 'pl2', page: 'kuzey', amount: 2, kind: 'Mekân desteği', note: 'Ocak ve şubat buluşmaları için salon ayırdık.', ts: ago(300), status: 'pending' }] },
+        { id: 'n3', community: 'kodkahve', title: 'Meetup mekânı ve ikram', category: 'Mekân', desc: 'Ayda bir 60 kişilik buluşma için mekân ve kahve ikramı.', goal: 12, progress: 9, deadline: inDays(30), supporters: ['kuzey'], pledges: [{ id: 'pl0b', page: 'kuzey', amount: 7, kind: 'Mekân desteği', note: 'Ekim–kasım buluşmaları.', ts: ago(21000), status: 'approved', approved: 7, decided: ago(20000), rating: { stars: 5, text: 'Salon ve ikram her seferinde zamanında hazırdı.', by: 'u1', ts: ago(19000) } }, { id: 'pl2', page: 'kuzey', amount: 2, kind: 'Mekân desteği', note: 'Ocak ve şubat buluşmaları için salon ayırdık.', ts: ago(300), status: 'pending' }] },
         { id: 'n4', community: 'gonullu', title: '300 kışlık mont', category: 'Ürün', desc: 'Köy okullarındaki öğrenciler için kışlık mont.', goal: 300, progress: 184, deadline: inDays(20), supporters: [] },
         { id: 'n5', community: 'foto', title: 'Sergi baskı desteği', category: 'Baskı', desc: 'Kış sergisi için 30 adet 50×70 fine-art baskı.', goal: 30, progress: 12, deadline: inDays(18), supporters: ['kitabevi'] }
       ],
@@ -163,7 +178,9 @@
         { id: 'c2', kind: 'group', community: 'doga', title: 'Doğa ve Kamp', subtitle: '18.400 üye · topluluk sohbeti', online: false, unread: 3, messages: [{ from: 'u7', text: 'Ekipman listesini güncelledim.', ts: ago(90) }, { from: 'u2', text: 'Fotoğrafları galeriye yükledim 📷', ts: ago(70) }, { from: 'u3', text: 'Toplanma noktası Teleferik alt istasyonu.', ts: ago(20) }] },
         { id: 'c3', kind: 'group', community: 'kodkahve', title: 'Kod & Kahve Topluluğu', subtitle: '248 üye · topluluk sohbeti', online: false, unread: 0, messages: [{ from: 'u1', text: 'Meetup sunumlarını klasöre ekledim.', ts: ago(400) }] },
         { id: 'c4', kind: 'group', community: 'muzik', title: 'Kamp Ekibi', subtitle: '12 üye', online: false, unread: 0, messages: [{ from: 'u5', text: 'Gitarı ben getiriyorum 🎸', ts: ago(1500) }] },
-        { id: 'c5', kind: 'user', with: 'u1', title: 'Deniz Yılmaz', subtitle: 'Kod & Kahve yöneticisi', online: false, unread: 0, messages: [{ from: 'u1', text: 'Tasarım desteğin için teşekkürler!', ts: ago(2400) }] }
+        { id: 'c5', kind: 'user', with: 'u1', title: 'Deniz Yılmaz', subtitle: 'Kod & Kahve yöneticisi', online: false, unread: 0, messages: [{ from: 'u1', text: 'Tasarım desteğin için teşekkürler!', ts: ago(2400) }] },
+        { id: 'c-pj1', kind: 'group', project: 'pj1', title: 'Açık Kaynak Etkinlik Takvimi', subtitle: 'Proje grubu', online: false, unread: 1, messages: [{ from: 'u1', text: 'Proje grubu açıldı, hoş geldiniz! İlk toplantı perşembe 19:00.', ts: ago(6000) }, { from: 'u9', text: 'Takvim görünümü için bir taslak hazırladım.', ts: ago(400) }] },
+        { id: 'c-pj3', kind: 'group', project: 'pj3', title: 'Kampüs Geri Dönüşüm Haritası', subtitle: 'Proje grubu', online: false, unread: 0, messages: [{ from: 'me', text: 'Proje grubunu açtım. Kutuların konumlarını buraya yazalım.', ts: ago(2500) }, { from: 'u2', text: 'Kütüphane önündeki kutuyu ekledim.', ts: ago(900) }] }
       ],
 
       notifications: [
@@ -254,7 +271,44 @@
       activity: [
         { d: 'Pzt', posts: 42, comments: 160 }, { d: 'Sal', posts: 38, comments: 141 }, { d: 'Çar', posts: 51, comments: 188 },
         { d: 'Per', posts: 47, comments: 172 }, { d: 'Cum', posts: 63, comments: 230 }, { d: 'Cmt', posts: 78, comments: 296 }, { d: 'Paz', posts: 70, comments: 251 }
-      ]
+      ],
+      // Reklamlar: sponsor taslak oluşturur → site yönetimine onaya gönderir → onaylanınca akışta gönderilerin arasında görünür
+      ads: [
+        { id: 'ad1', page: 'kuzey', title: 'Kış menüsü geldi', text: 'Topluluk kartını göster, sıcak içeceklerde %20 indirim kazan. Nilüfer şubemizde her gün 08:00–23:00.', cta: 'Menüyü gör', url: 'https://kuzeykahve.example/kis-menusu', scene: 'coffee', status: 'live', ts: ago(5000), decided: ago(4800), views: 1840, clicks: 96 },
+        { id: 'ad2', page: 'zirve', title: 'Kamp sezonu ekipman kiralama', text: 'Uyku tulumu, çadır ve kafa lambası kiralamada öğrencilere özel fiyat.', cta: 'Kirala', url: 'https://zirveoutdoor.example/kiralama', scene: 'mountain', status: 'live', ts: ago(9000), decided: ago(8800), views: 2210, clicks: 131 },
+        { id: 'ad3', page: 'kuzey', title: 'Topluluk buluşmalarına mekân', text: 'Topluluk etkinlikleriniz için salonumuz hafta içi ücretsiz.', cta: 'Rezervasyon', url: 'https://kuzeykahve.example/etkinlik', scene: 'music', status: 'draft', ts: ago(300), views: 0, clicks: 0 },
+        { id: 'ad4', page: 'pedal', title: 'Bisiklet bakım haftası', text: 'Tüm bakım işlemlerinde topluluk üyelerine %15 indirim.', cta: 'Randevu al', url: 'https://yesilpedal.example/bakim', scene: 'bike', status: 'review', ts: ago(120), views: 0, clicks: 0 }
+      ],
+      // Öne çıkarma (promosyon): etkinlik ya da ilan; paket seçilir, site yönetimi onaylayınca süre boyunca üstte görünür
+      promos: [
+        { id: 'pr1', kind: 'event', target: 'e1', by: 'u3', community: 'doga', days: 7, price: 299, status: 'live', ts: ago(600), decided: ago(580), until: inDays(6, 23) },
+        { id: 'pr2', kind: 'listing', target: 'l1', page: 'kuzey', days: 3, price: 149, status: 'review', ts: ago(90) }
+      ],
+      // Eğitimler: hoca (akademisyen) ya da şirket (sponsor sayfası) verir; eğitimi verenin onayıyla yayınlanır
+      trainings: [
+        { id: 'tr1', title: 'Doğada İlk Yardım', desc: 'Kamp ve yürüyüşlerde sık görülen yaralanmalara ilk müdahale; uygulamalı 3 saatlik eğitim.', community: 'doga', instructor: { kind: 'academic', id: 'ak1' }, start: inDays(8, 14), hours: 3, seats: 40, status: 'published', createdBy: 'u3', enrolled: ['u2', 'u7'], ts: ago(4000), decided: ago(3900) },
+        { id: 'tr2', title: 'Git ve GitHub ile Ekip Çalışması', desc: 'Branch, pull request ve kod incelemesi. Dizüstü bilgisayarını getir.', community: 'kodkahve', instructor: { kind: 'academic', id: 'ak2' }, start: inDays(-12, 18), hours: 2, seats: 30, status: 'published', createdBy: 'u1', enrolled: ['u0', 'u4', 'u9'], ts: ago(30000), decided: ago(29000) },
+        { id: 'tr3', title: 'Kahve Demleme Atölyesi', desc: 'Filtre kahve demleme yöntemleri ve tadım; malzemeler bizden.', community: 'kodkahve', instructor: { kind: 'page', id: 'kuzey' }, start: inDays(16, 17), hours: 2, seats: 20, status: 'pending', createdBy: 'u1', enrolled: [], ts: ago(200) },
+        { id: 'tr4', title: 'Orman Ekosistemleri Semineri', desc: 'Uludağ florası ve koruma alanları üzerine seminer ve soru-cevap.', community: 'doga', instructor: { kind: 'academic', id: 'ak1' }, start: inDays(20, 15), hours: 2, seats: 60, status: 'pending', createdBy: 'u3', enrolled: [], ts: ago(150) }
+      ],
+      // Projeler: üye proje oluşturunca otomatik proje grubu (sohbet) açılır, oluşturan kişi proje lideri olur
+      projects: [
+        { id: 'pj1', title: 'Açık Kaynak Etkinlik Takvimi', desc: 'Toplulukların etkinliklerini tek takvimde toplayan açık kaynak web uygulaması. Tasarım, ön yüz ve test için ekip arkadaşı arıyoruz.', owner: 'u1', community: 'kodkahve', members: ['u1', 'u9', 'u0'], requests: ['u4'], conv: 'c-pj1', ts: ago(6000) },
+        { id: 'pj2', title: 'Uludağ Patika Haritası', desc: 'Topluluk üyelerinin GPS kayıtlarıyla güncel ve güvenli patika haritası çıkarıyoruz.', owner: 'u3', community: 'doga', members: ['u3', 'u7'], requests: [], conv: 'c-pj2', ts: ago(12000) },
+        { id: 'pj3', title: 'Kampüs Geri Dönüşüm Haritası', desc: 'Kampüsteki geri dönüşüm kutularını haritalayıp doluluk bildirimi yapılabilen küçük bir web sayfası hazırlıyoruz.', owner: 'u0', community: '', members: ['u0', 'u2'], requests: ['u8', 'u5'], conv: 'c-pj3', ts: ago(2500) }
+      ],
+      // E-dergi: topluluk, geçmiş etkinliklerinden bir sayı hazırlar (izlenimler, puanlar, sosyal medya paylaşımları)
+      magazines: [
+        { id: 'mg1', community: 'doga', title: 'Doğa ve Kamp Bülteni', issue: 'Sayı 1', intro: 'Gece yürüyüşümüzün izlenimleri, katılımcı yorumları ve sosyal medya paylaşımları bu sayıda. Bir sonraki sayıda kış kampını anlatacağız.', events: ['e7'], by: 'u3', ts: ago(20000) }
+      ],
+      // Kurumsal sayfalar: site yönetimi düzenler
+      sitePages: {
+        about: 'Ustaworld; üniversite toplulukları, öğrenciler, mezunlar, akademisyenler ve sponsorları tek çatı altında buluşturan bir etkinlik ve topluluk platformudur. Topluluklar etkinliklerini duyurur ve kayıt toplar, üyeler katılır ve değerlendirir, sponsorlar ihtiyaçlara destek olur.',
+        vision: 'Her öğrencinin ilgi alanına uygun bir topluluk bulup etkin olarak katıldığı; toplulukların sponsorlar ve akademisyenlerle güçlü bağlar kurduğu, şeffaf ve güvenli bir kampüs ekosistemi.',
+        values: ['Şeffaflık: puanlar, bağışlar ve kararlar görünür', 'Güvenlik: kişisel veriler yalnızca yetkililere açık', 'Erişilebilirlik: herkes için kolay kullanım', 'Topluluk önce: kararlar topluluklarla birlikte alınır'],
+        team: [],
+        domain: 'ustaworld.net'
+      }
     };
   };
 })();

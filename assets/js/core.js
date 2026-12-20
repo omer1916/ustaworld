@@ -1,4 +1,4 @@
-/* Bağlantı · çekirdek: durum, yardımcılar, ikonlar, illüstrasyonlar, ortak bileşenler */
+/* Ustaworld · çekirdek: durum, yardımcılar, ikonlar, illüstrasyonlar, ortak bileşenler */
 (function () {
   'use strict';
   /* İki ayrı çalışma alanı var:
@@ -15,14 +15,19 @@
     s.onboarded = true;
     s.role = (acc && acc.role) || 'uye';
     if (acc && !acc.seeded) {
-      Object.assign(s.users.u0, { name: acc.name, handle: acc.username, city: acc.city || 'Bursa', dept: acc.dept || '', tags: [], grad: !!acc.grad, gradYear: acc.gradYear || '', gradVerified: false, bio: 'Bağlantı’ya yeni katıldım.', joined: String(new Date(acc.created).getFullYear()) });
+      Object.assign(s.users.u0, { name: acc.name, handle: acc.username, city: acc.city || 'Bursa', dept: acc.dept || '', tags: [], grad: !!acc.grad, gradYear: acc.gradYear || '', gradVerified: false, bio: 'Ustaworld’e yeni katıldım.', joined: String(new Date(acc.created).getFullYear()), studentNo: acc.grad ? '' : (acc.studentNo || '') });
       s.posts = s.posts.filter((p) => !(p.author.kind === 'user' && p.author.id === 'u0'));
       s.posts.forEach((p) => { p.comments = p.comments.filter((c) => c.user !== 'u0'); });
       s.docs = s.docs.filter((d) => d.owner !== 'u0');
       s.followedTags = [];   // yeni hesap: ilgi alanlarını kendisi seçer
       // Yeni üye hiçbir topluluğun üyesi olarak başlamaz (demo üyelikleri devralınmaz)
       if (s.role === 'uye') Object.values(s.communities).forEach((c) => { if (c.joined) { c.joined = false; c.members = Math.max(0, c.members - 1); } c.requested = false; });
-      s.notifications.unshift({ id: 'nt-welcome', type: 'community', text: '<b>Bağlantı</b>’ya hoş geldin! Profilini tamamla; sertifika, proje ve CV’ni Belgeler sekmesine ekle.', ts: Date.now(), read: false, link: '#/profil?tab=belgeler' });
+      // @uludag.edu.tr ile kaydolan personel: kendi akademisyen kaydıyla başlar (demo hocanın yerine geçmez)
+      if (s.role === 'akademisyen') {
+        (s.academics || []).forEach((x) => { delete x.demo; });
+        (s.academics = s.academics || []).unshift({ id: 'akme', title: '', name: acc.name, email: acc.email, dept: acc.dept || 'Uludağ Üni.', communities: [], demo: true, ts: Date.now() });
+      }
+      s.notifications.unshift({ id: 'nt-welcome', type: 'community', text: '<b>Ustaworld</b>’e hoş geldin! Profilini tamamla; sertifika, proje ve CV’ni Belgeler sekmesine ekle.', ts: Date.now(), read: false, link: '#/profil?tab=belgeler' });
       const club = acc.club && s.communities[acc.club];
       if (club) {
         club.joined = false; club.requested = true;
@@ -112,6 +117,45 @@
     state.notifications.forEach((n) => { if (n.id === 'nt3' && /üyelik isteği gönderdi/.test(n.text)) n.text = '<b>Mert Arslan</b> seni takip etmeye başladı'; });
     state.supportV = 1;
   }
+  if (state.rateV !== 1) {   // etkinlik puanlama: geçmiş etkinliklere katılımcı değerlendirmeleri
+    const se = window.SEED();
+    (state.events || []).forEach((e) => {
+      if (Array.isArray(e.ratings)) return;
+      const x = se.events.find((y) => y.id === e.id);
+      e.ratings = x && Array.isArray(x.ratings) ? x.ratings.map((r) => ({ ...r })) : [];
+    });
+    state.rateV = 1;
+  }
+  if (state.listV !== 1) {   // reklam, öne çıkarma, eğitim, proje, e-dergi, kurumsal sayfalar, sponsor puanları
+    const se = window.SEED();
+    const cp = (x) => JSON.parse(JSON.stringify(x));
+    ['ads', 'promos', 'trainings', 'projects', 'magazines'].forEach((k) => { if (!Array.isArray(state[k])) state[k] = cp(se[k] || []); });
+    if (!state.sitePages) state.sitePages = cp(se.sitePages);
+    state.conversations = state.conversations || [];
+    se.conversations.filter((c) => c.project && !state.conversations.some((m) => m.id === c.id)).forEach((c) => state.conversations.push(cp(c)));
+    (state.needs || []).forEach((n) => { const x = se.needs.find((y) => y.id === n.id); if (!x) return; n.pledges = n.pledges || []; (x.pledges || []).filter((q) => q.status === 'approved').forEach((q) => { if (!n.pledges.some((m) => m.id === q.id)) n.pledges.unshift(cp(q)); }); });
+    state.listV = 1;
+  }
+  if (state.socialV !== 1) {   // etkinlik sosyal medya paylaşım linkleri
+    const se = window.SEED();
+    (state.events || []).forEach((e) => {
+      if (Array.isArray(e.social)) return;
+      const x = se.events.find((y) => y.id === e.id);
+      e.social = x && Array.isArray(x.social) ? x.social.map((s) => ({ ...s })) : [];
+    });
+    state.socialV = 1;
+  }
+  if (state.acadV !== 1) {   // akademisyen rolü: öğrenci numaraları ve site yöneticisinin eklediği akademisyenler
+    const se = window.SEED();
+    Object.values(state.users || {}).forEach((u) => { if (u.studentNo === undefined && u.id !== 'u0' && se.users[u.id]) u.studentNo = se.users[u.id].studentNo || ''; });
+    const u0 = state.users && state.users.u0;
+    if (u0 && u0.studentNo === undefined) {
+      let acc = null; if (mode === 'account') { try { acc = JSON.parse(localStorage.getItem(KEYS.auth)).account; } catch (e) { /* yok */ } }
+      u0.studentNo = acc && !acc.seeded ? (acc.grad ? '' : (acc.studentNo || '')) : (se.users.u0.studentNo || '');
+    }
+    if (!Array.isArray(state.academics)) state.academics = (se.academics || []).map((a) => ({ ...a, communities: a.communities.filter((id) => state.communities[id]) }));
+    state.acadV = 1;
+  }
   if (!Array.isArray(state.feedback)) state.feedback = window.SEED().feedback || [];   // yöneticiden site yönetimine geri bildirim
   if (state.tagLimitV !== 2) {   // etiket sınırı 8 oldu
     state.tagLimit = 8;
@@ -150,7 +194,7 @@
   function reset() {
     if (mode === 'account' && window.Auth && window.Auth.account()) return window.Auth.resetWorkspace();
     try { localStorage.removeItem(KEY); } catch (e) { /* yok */ }
-    history.replaceState(null, '', '#/hosgeldin'); location.reload();
+    history.replaceState(null, '', '#/giris'); location.reload();
   }
 
   /* ---------------- yardımcılar ---------------- */
@@ -199,6 +243,16 @@
     frag.append(...doc.body.childNodes);
     return frag;
   }
+
+  /* Ustaworld logosu: kep giymiş “U”, yörünge ve yıldız. Lacivert kısım currentColor (koyu temada açık renk),
+     mor vurgu --logo-violet. Her örnek kendi mask kimliğini alır (gizli bir kopyaya bağlanmasın diye). */
+  let logoN = 0;
+  const LOGO = { U: 'M17 23H25.4V36.5A6.6 6.6 0 0 0 38.6 36.5V22.6Q38.6 22 39.2 22H46.4Q47 22 47 22.6V36.5A15 15 0 0 1 17 36.5Z', BAND: 'M15.8 21.6Q23 17.5 31 18.1L32.7 20.6Q29 21.3 27 23.6V25.2H17.2Z', BOARD: 'M8.5 22.4L20.2 13.2L34.5 13.4L28.2 18.4Z', TASSEL: 'M11.2 22.4H12.4V27.6L12.9 28L13.5 32.6H10.2L10.8 28L11.2 27.6Z', ORBIT: 'M10.96 38.49A24 6 -16.4 1 0 48.3 26.6', STAR: 'M55.1 17.4Q55.6 21 59.3 21.65Q55.6 22.3 55.1 25.9Q54.6 22.3 50.9 21.65Q54.6 21 55.1 17.4Z' };
+  const logo = (cls = '') => {
+    const id = 'uwm' + (++logoN);
+    return `<span class="brand-mark${cls ? ' ' + cls : ''}" aria-hidden="true"><svg viewBox="2.2 0.3 64 64" focusable="false"><mask id="${id}" maskUnits="userSpaceOnUse"><rect x="0" y="0" width="70" height="70" fill="#fff"/><path d="${LOGO.ORBIT}" fill="none" stroke="#000" stroke-width="7.4" stroke-linecap="round"/></mask><g fill="currentColor"><path mask="url(#${id})" d="${LOGO.U}"/><path d="${LOGO.BAND}"/><path d="${LOGO.BOARD}"/><path d="${LOGO.TASSEL}"/></g><g class="bl-accent"><path d="${LOGO.ORBIT}" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><path d="${LOGO.STAR}" fill="currentColor"/></g></svg></span>`;
+  };
+  const wordmark = (sub = 'Etkinlik Portalı') => `<span class="brand-text"><span class="brand-word">Usta<b>world</b></span>${sub ? `<small>${sub}</small>` : ''}</span>`;
   const setHTML = (el, html) => { el.replaceChildren(fragment(html)); return el; };
   const replaceHTML = (el, html) => { el.replaceWith(fragment(html)); };
   const appendHTML = (el, html) => { el.append(fragment(html)); };
@@ -238,19 +292,65 @@
     moderator: { label: 'Topluluk moderatörü', short: 'Moderatör', desc: 'İçerik performansını ve etkileşimi takip eder, şikâyetleri inceler.' },
     yonetici: { label: 'Topluluk yöneticisi', short: 'Yönetici', desc: 'Kuralları uygular; üyeleri, etkinlikleri, etiketleri ve moderatörleri yönetir.' },
     marka: { label: 'Sponsor', short: 'Sponsor', desc: 'Topluluk sponsorluğunu üstlenir, toplulukların ihtiyaçlarını karşılar.' },
+    akademisyen: { label: 'Akademisyen', short: 'Akademisyen', desc: 'En yetkili topluluk yöneticisi: danışmanı olduğu topluluklarda liderin tüm yetkilerine sahiptir; ayrıca lideri öğrenci numarasıyla atar, gerekirse topluluğu siler.' },
     site: { label: 'Site yöneticisi', short: 'Site yön.', desc: 'Mezun başvurularını doğrular, etiket uyarılarını inceler.' }
   };
   const MANAGED = ['doga', 'kodkahve'];
+  // Akademisyen bir topluluğu silerse demo yöneticisinin listesinden de düşer
+  for (let i = MANAGED.length - 1; i >= 0; i--) if (!state.communities[MANAGED[i]]) MANAGED.splice(i, 1);
+  /* Gerçek hesapta (account modu) yönetilen topluluklar demo listesinden değil, hesabın kendi
+     görevlerinden gelir: lider görünümünde lideri olduğu, moderatör görünümünde lideri ya da
+     moderatörü olduğu topluluklar. Görev yoksa liste boştur ve yetkili ekranlar açılmaz. */
+  const DEMO_MANAGED = MANAGED.slice();
+  function recomputeManaged() {
+    const me = state.me, comms = Object.values(state.communities);
+    let ids;
+    if (state.role === 'akademisyen') {
+      // Akademisyen en yetkili topluluk yöneticisidir: danışmanı olduğu topluluklar (hesapta ayrıca
+      // lider/moderatör görevleri) tek görünümde toplanır; lider yetkilerine ek olarak silebilir.
+      const a = (state.academics || []).find((x) => x.demo) || (state.academics || [])[0];
+      ids = comms.filter((c) => (a && a.communities.includes(c.id)) || (mode === 'account' && ((c.admins || []).includes(me) || (c.moderators || []).includes(me)))).map((c) => c.id);
+    } else if (mode !== 'account') {
+      ids = DEMO_MANAGED.filter((id) => state.communities[id]);
+    } else {
+      // Yönetici görünümü yalnızca lideri olduğu, moderatör görünümü yalnızca moderatörü olduğu toplulukları yönetir
+      const list = state.role === 'yonetici' ? 'admins' : state.role === 'moderator' ? 'moderators' : null;
+      ids = list ? comms.filter((c) => (c[list] || []).includes(me)).map((c) => c.id) : [];
+    }
+    MANAGED.splice(0, MANAGED.length, ...ids);
+  }
+  recomputeManaged();
   const BRAND_PAGE = 'kuzey';
   const role = () => state.role;
-  const isManager = () => state.role === 'moderator' || state.role === 'yonetici';
-  const isAdmin = () => state.role === 'yonetici';
+  // Lider yetkisi: topluluk yöneticisi ve akademisyen (akademisyen ayrıca topluluğu silebilir)
+  const leads = () => state.role === 'yonetici' || state.role === 'akademisyen';
+  const isManager = () => (state.role === 'moderator' || leads()) && MANAGED.length > 0;
+  const isAdmin = () => leads() && MANAGED.length > 0;
+  // Akademisyen (demo rolü): site yöneticisinin eklediği kayıtlardan "demo" işaretli olan, yoksa ilki
+  const isAcademic = () => state.role === 'akademisyen';
+  const myAcademic = () => (isAcademic() ? ((state.academics || []).find((a) => a.demo) || (state.academics || [])[0] || null) : null);
+  const advises = (id) => { const a = myAcademic(); return !!(a && a.communities.includes(id) && own(state.communities, id)); };
   // Üyeler şimdilik kimseye mesaj gönderemez (rahatsız edici / siyasi içerik riskine karşı)
-  const canMessage = () => state.role !== 'uye';
+  const canMessage = () => true;   // üyeler arası mesajlaşma açık (madde 6)
   const isBrand = () => state.role === 'marka';
+  /* Profil görünürlüğü yalnızca kişisel bilgileri (öğrenci numarası, telefon) kapsar; gönderiler ve
+     paylaşımlar her zaman görünür. Herkes: herkes · Topluluklar: ortak topluluktakiler ve yetkililer ·
+     Yetkililer: moderatör, topluluk yöneticisi, akademisyen ve sponsorlar. */
+  const VIS_DESC = { Herkes: 'Platformdaki herkes', Topluluklar: 'Ortak topluluklarındaki üyeler ve yetkililer', Yetkililer: 'Yalnızca moderatörler, topluluk yöneticileri, akademisyenler ve sponsorlar' };
+  const visibilityOf = (u) => (u && u.id === state.me ? state.privacy.visibility : (u && u.visibility)) || 'Topluluklar';
+  const canSeePrivate = (u) => {
+    if (!u) return false;
+    if (u.id === state.me) return true;
+    const v = visibilityOf(u);
+    const staff = isManager() || isAcademic() || isBrand();
+    if (v === 'Herkes' || staff) return true;
+    if (v === 'Topluluklar') return Object.values(state.communities).some((c) => c.joined && ((c.admins || []).includes(u.id) || (c.moderators || []).includes(u.id) || (c.members || []).includes(u.id)));
+    return false;
+  };
   // Etkinlik katılım kapsamı: 'herkes' ya da yalnızca düzenleyen toplulukların üyeleri
   // Bildirimin hedef rolü (yoksa herkese): sponsor desteği yöneticiye, onay sonucu sponsora gider
-  const myNotifs = () => state.notifications.filter((n) => (!n.for || n.for.includes(state.role)) && (!n.site || isSite()));
+  // Akademisyen lider yetkisi taşıdığı için yöneticiye giden bildirimleri de görür
+  const myNotifs = () => state.notifications.filter((n) => (!n.for || n.for.includes(state.role) || (state.role === 'akademisyen' && n.for.includes('yonetici'))) && (!n.site || isSite()));
   const pendingPledges = (n) => (n.pledges || []).filter((p) => p.status === 'pending');
   const canApproveSupport = (n) => !!n && isAdmin() && MANAGED.includes(n.community);
   const membersOnly = (e) => !!e && e.audience === 'uyeler';
@@ -264,12 +364,47 @@
   /* ---------------- etkinlik kayıt formu ---------------- */
   // Yalnızca https bağlantılar (javascript:, data: vb. engellenir)
   const safeUrl = (u) => { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && x.hostname.includes('.') ? x.href : ''; } catch (e) { return ''; } };
+  // Etkinlik sosyal medya paylaşımı: yalnızca bilinen platformların https bağlantıları kabul edilir
+  const SOCIALS = {
+    instagram: { label: 'Instagram', hosts: ['instagram.com', 'instagr.am'] },
+    x: { label: 'X', hosts: ['x.com', 'twitter.com'], icon: 'xlogo' },
+    tiktok: { label: 'TikTok', hosts: ['tiktok.com'] },
+    youtube: { label: 'YouTube', hosts: ['youtube.com', 'youtu.be'] },
+    linkedin: { label: 'LinkedIn', hosts: ['linkedin.com', 'lnkd.in'] },
+    facebook: { label: 'Facebook', hosts: ['facebook.com', 'fb.com', 'fb.watch'] },
+    threads: { label: 'Threads', hosts: ['threads.net', 'threads.com'] }
+  };
+  const SOCIAL_MAX = 4;
+  const socialOf = (u) => {
+    const s = safeUrl(u); if (!s || s.length > 300) return null;
+    const x = new URL(s);
+    if (x.username || x.password || x.port || x.pathname.length < 2) return null;
+    const h = x.hostname.toLowerCase();
+    const net = Object.keys(SOCIALS).find((k) => SOCIALS[k].hosts.some((d) => h === d || h.endsWith('.' + d)));
+    return net ? { net, url: s } : null;
+  };
   const FORM_FIELDS = { phone: 'Telefon', studentNo: 'Öğrenci numarası', dept: 'Okul / bölüm' };
   // Etkinliği düzenleyen toplulukların moderatör ve yöneticileri yanıtları görür
   // Kontenjanı belirlenmiş etkinlikte katılım istekleri topluluk yöneticilerinin onayıyla kesinleşir
   const needsApproval = (e) => !!e && +e.capacity > 0 && e.approval !== false;
   const myRequest = (e) => ((e && e.responses) || []).find((x) => x.user === state.me) || null;
-  const canSeeResponses = (e) => !!e && (state.role === 'moderator' || state.role === 'yonetici') && e.communities.some((id) => MANAGED.includes(id));
+  const canSeeResponses = (e) => !!e && (state.role === 'moderator' || leads()) && e.communities.some((id) => MANAGED.includes(id));
+
+  /* ---------------- etkinlik değerlendirme (puanlama + yorum) ----------------
+     Etkinlik bittikten sonra katılan üyeler 1-5 yıldız verir, isteğe bağlı yorum yazar.
+     Herkes ortalamayı ve yorumları görür; düzenleyen topluluk Yönetim'de aylık rapor alır. */
+  const isPast = (e) => !!e && e.start < Date.now();
+  const myRating = (e) => ((e && e.ratings) || []).find((x) => x.user === state.me) || null;
+  function ratingStats(e) {
+    const rs = (e && e.ratings) || [];
+    const n = rs.length;
+    const dist = [0, 0, 0, 0, 0];
+    let sum = 0;
+    rs.forEach((x) => { const s = Math.round(+x.stars); if (s >= 1 && s <= 5) { dist[s - 1]++; sum += s; } });
+    return { n, avg: n ? sum / n : 0, dist };
+  }
+  const attendedEvent = (e) => { if (!e) return false; if (e.attending) return true; const r = myRequest(e); return !!(r && (r.status || 'approved') === 'approved'); };
+  const canRate = (e) => isPast(e) && attendedEvent(e);
 
   /* ---------------- etiketler ----------------
      Topluluk lideri onayda etiket atar (kullanıcının "tags" alanı); üye ayrıca İş & staj sayfasında
@@ -287,6 +422,43 @@
     const open = state.tagAlerts.find((a) => a.user === userId && a.status === 'open');
     if (open) open.count = n;
     else if (n > tagLimit()) state.tagAlerts.push({ id: uid('ta'), user: userId, count: n, ts: Date.now(), status: 'open' });
+  }
+
+  /* ---------------- topluluk silme (akademisyen) ---------------- */
+  function deleteCommunity(id) {
+    const c = own(state.communities, id); if (!c) return null;
+    const evGone = state.events.filter((e) => e.communities.length === 1 && e.communities[0] === id).map((e) => e.id);
+    state.events = state.events.filter((e) => !evGone.includes(e.id));
+    state.events.forEach((e) => { e.communities = e.communities.filter((x) => x !== id); });
+    const tagGone = state.tags.filter((t) => t.community === id).map((t) => t.id);
+    state.tags = state.tags.filter((t) => !tagGone.includes(t.id));
+    Object.values(state.users).forEach((u) => { if (Array.isArray(u.tags)) u.tags = u.tags.filter((t) => !tagGone.includes(t)); });
+    state.followedTags = (state.followedTags || []).filter((t) => !tagGone.includes(t));
+    (state.listings || []).forEach((l) => { l.tags = (l.tags || []).filter((t) => !tagGone.includes(t)); });
+    const needGone = state.needs.filter((n) => n.community === id).map((n) => n.id);
+    state.needs = state.needs.filter((n) => n.community !== id);
+    const before = state.posts.length;
+    state.posts = state.posts.filter((p) => p.community !== id && !(p.author && p.author.kind === 'community' && p.author.id === id) && !(p.event && evGone.includes(p.event)) && !(p.need && needGone.includes(p.need)));
+    state.stories = (state.stories || []).filter((x) => x.community !== id);
+    state.conversations = (state.conversations || []).filter((x) => x.community !== id);
+    state.formTemplates = (state.formTemplates || []).filter((t) => t.community !== id);
+    state.memberRequests = (state.memberRequests || []).filter((x) => x.community !== id);
+    state.gallery = (state.gallery || []).filter((g) => g.community !== id);
+    state.reports = (state.reports || []).filter((x) => x.community !== id);
+    const deadLinks = ['#/topluluk/' + id, ...evGone.map((e) => '#/etkinlik/' + e)];
+    state.notifications = state.notifications.filter((n) => n.community !== id && !deadLinks.includes(n.link));
+    (state.feedback || []).forEach((f) => { if (f.community === id) f.community = ''; });
+    const cn = state.connections || {};
+    cn.incoming = (cn.incoming || []).filter((x) => !(x.kind === 'community' && x.id === id));
+    cn.sent = (cn.sent || []).filter((x) => !(x.kind === 'community' && x.id === id));
+    (state.academics || []).forEach((a) => { a.communities = a.communities.filter((x) => x !== id); });
+    state.trainings = (state.trainings || []).filter((t) => t.community !== id);
+    state.magazines = (state.magazines || []).filter((m) => m.community !== id);
+    (state.projects || []).forEach((pj) => { if (pj.community === id) pj.community = ''; });
+    state.promos = (state.promos || []).filter((x) => !(x.kind === 'event' && evGone.includes(x.target)) && x.community !== id);
+    delete state.communities[id];
+    const i = MANAGED.indexOf(id); if (i >= 0) MANAGED.splice(i, 1);
+    return { name: c.name, events: evGone.length, posts: before - state.posts.length };
   }
 
   /* ---------------- varlıklar ---------------- */
@@ -387,7 +559,15 @@
     tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
     sparkle: '<path d="M12 3c.6 4.5 2.5 6.4 7 7-4.5.6-6.4 2.5-7 7-.6-4.5-2.5-6.4-7-7 4.5-.6 6.4-2.5 7-7z"/>',
     building: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/>',
-    school: '<path d="M22 9 12 4 2 9l10 5 10-5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/>'
+    school: '<path d="M22 9 12 4 2 9l10 5 10-5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/>',
+    // sosyal medya (sade çizgi ikonları)
+    instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/>',
+    xlogo: '<path d="M4 4h4.5L20 20h-4.5z"/><path d="M20 4l-6.6 7.2M4 20l6.6-7.2"/>',
+    tiktok: '<path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5"/><path d="M14 3c.5 2.8 2.3 4.5 5 4.8"/>',
+    youtube: '<rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path d="m10 9 5 3-5 3z"/>',
+    linkedin: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10.5V17M8 7.5h.01M12 17v-6.5M12 13.5a2.5 2.5 0 0 1 5 0V17"/>',
+    facebook: '<circle cx="12" cy="12" r="9"/><path d="M15 8h-1.5A2.5 2.5 0 0 0 11 10.5V21M8.5 13H15"/>',
+    threads: '<path d="M16.5 11.5c-.4-2.6-2-4-4.4-4-2.8 0-4.6 2-4.6 4.5s1.8 4.5 4.6 4.5c2 0 3.4-1 3.4-2.6 0-1.8-1.7-2.6-3.6-2.4-1.5.2-2.4 1-2.4 2"/><circle cx="12" cy="12" r="9"/>'
   };
   function icon(name, cls = '') { return `<svg class="ico ${cls}" viewBox="0 0 24 24" aria-hidden="true">${IC[name] || ''}</svg>`; }
 
@@ -507,12 +687,66 @@
     }
     if (changed) save();
   }
-  const sync = () => syncApps();
+  const sync = () => { recomputeManaged(); return syncApps(); };
+  /* Görünüm geçişi: demo modunda tüm roller denenebilir. Gerçek hesapta yalnızca hesabın sahip
+     olduğu görünümler listelenir: herkes “Bireysel kullanıcı”; @uludag.edu.tr personeli
+     “Akademisyen”; lideri olduğu topluluk varsa “Topluluk yöneticisi”; moderatörlüğü varsa
+     “Topluluk moderatörü”. Böylece tek hesapla kişisel sayfa ve yetkili ekranlar karışmaz. */
+  function allowedRoles() {
+    const all = Object.keys(ROLES).filter((k) => k !== 'site');
+    if (mode !== 'account') return all;
+    const acc = (window.Auth && window.Auth.account && window.Auth.account()) || {};
+    const me = state.me, comms = Object.values(state.communities);
+    const set = new Set(['uye']);
+    if (acc.role === 'marka') set.add('marka');
+    // Akademisyende iki seçenek: kişisel hesap ve yönettiği topluluklar (lider/moderatör görevleri de buraya katılır)
+    if (acc.role === 'akademisyen' || acc.eduKind === 'personel') set.add('akademisyen');
+    else {
+      if (comms.some((c) => (c.admins || []).includes(me))) set.add('yonetici');
+      if (comms.some((c) => (c.moderators || []).includes(me))) set.add('moderator');
+    }
+    return all.filter((k) => set.has(k));
+  }
 
   /* ---------------- dışa aktar ---------------- */
+  /* ---------------- reklam & öne çıkarma ---------------- */
+  const PROMO_PACKS = [{ days: 3, price: 149 }, { days: 7, price: 299 }, { days: 14, price: 499 }];
+  const liveAds = () => (state.ads || []).filter((a) => a.status === 'live' && state.pages[a.page]);
+  const promoOf = (kind, id) => (state.promos || []).find((x) => x.kind === kind && x.target === id && x.status === 'live' && x.until > Date.now()) || null;
+  const promoPending = (kind, id) => (state.promos || []).find((x) => x.kind === kind && x.target === id && x.status === 'review') || null;
+
+  /* ---------------- eğitimler ---------------- */
+  const instructorOf = (t) => !t || !t.instructor ? null : t.instructor.kind === 'academic' ? (() => { const a = (state.academics || []).find((x) => x.id === t.instructor.id); return a ? { kind: 'academic', name: a.title + ' ' + a.name, sub: a.dept || 'Akademisyen', a } : null; })() : (() => { const pg = state.pages[t.instructor.id]; return pg ? { kind: 'page', name: pg.name, sub: pg.category, pg } : null; })();
+  const isInstructor = (t) => !!t && !!t.instructor && ((t.instructor.kind === 'academic' && isAcademic() && (myAcademic() || {}).id === t.instructor.id) || (t.instructor.kind === 'page' && isBrand() && t.instructor.id === BRAND_PAGE));
+  const canCreateTraining = () => isAdmin() || isAcademic() || isBrand();
+
+  /* ---------------- sertifikalar (bu site üzerinden kazanılan) ---------------- */
+  // Geçmiş etkinliğe katılım ve tamamlanan eğitim, dijital PDF sertifika olarak profilde görünür
+  function certsOf(uid) {
+    const now = Date.now();
+    const out = [];
+    state.events.filter((e) => e.start < now).forEach((e) => {
+      const ok = uid === state.me ? attendedEvent(e) : (e.responses || []).some((r) => r.user === uid && (r.status || 'approved') === 'approved') || (e.ratings || []).some((r) => r.user === uid);
+      if (ok) out.push({ id: 'ev-' + e.id, kind: 'event', title: e.title, by: e.communities.map((id) => (state.communities[id] || {}).name).filter(Boolean).join(' + '), ts: e.start, ref: e.id });
+    });
+    (state.trainings || []).filter((t) => t.status === 'published' && t.start < now && (t.enrolled || []).includes(uid)).forEach((t) => {
+      const ins = instructorOf(t);
+      out.push({ id: 'tr-' + t.id, kind: 'training', title: t.title, by: ins ? ins.name : '', hours: t.hours, ts: t.start, ref: t.id });
+    });
+    return out.sort((a, b) => b.ts - a.ts);
+  }
+  // Doğrulama kodu: kişi + sertifika kimliğinden türetilen kısa kod (sunucu gelince imzalı doğrulamaya geçer)
+  const certCode = (uid, cid) => { let h = 2166136261; for (const ch of uid + '|' + cid) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return 'BGL-' + (h >>> 0).toString(36).toUpperCase().padStart(7, '0'); };
+
+  /* ---------------- sponsor puanları ---------------- */
+  function sponsorScore(pageId) {
+    const rs = state.needs.flatMap((n) => (n.pledges || []).filter((p) => p.page === pageId && p.rating).map((p) => ({ ...p.rating, community: n.community, need: n.title })));
+    return { n: rs.length, avg: rs.length ? rs.reduce((t, r) => t + (+r.stars || 0), 0) / rs.length : 0, list: rs.sort((a, b) => b.ts - a.ts) };
+  }
+
   window.Core = {
-    state, save, reset, mode, KEYS, buildWorkspace, $, $$, esc, setHTML, replaceHTML, appendHTML, lower, num, uid, initials, timeAgo, fmt, daysLeft,
-    ROLES, MANAGED, BRAND_PAGE, role, isManager, isAdmin, isBrand, isSite, canMessage, manages, canPostIn, safeUrl, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, tagLimit, userTags, myTags, checkTagLoad, sync,
+    state, save, reset, mode, KEYS, buildWorkspace, allowedRoles, logo, wordmark, VIS_DESC, visibilityOf, canSeePrivate, $, $$, esc, setHTML, replaceHTML, appendHTML, lower, num, uid, initials, timeAgo, fmt, daysLeft,
+    ROLES, MANAGED, BRAND_PAGE, role, isManager, isAdmin, isBrand, isSite, isAcademic, myAcademic, advises, deleteCommunity, canMessage, manages, canPostIn, safeUrl, PROMO_PACKS, liveAds, promoOf, promoPending, instructorOf, isInstructor, canCreateTraining, certsOf, certCode, sponsorScore, SOCIALS, SOCIAL_MAX, socialOf, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, isPast, myRating, ratingStats, attendedEvent, canRate, tagLimit, userTags, myTags, checkTagLoad, sync,
     U, C, P, E, N, me, entity, avatar, safePhoto, verified, icon, sceneSVG, media, readApps, writeApps
   };
   syncApps();

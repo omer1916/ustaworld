@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://omer1916.github.io/baglanti/sitemap.xml
+Sitemap: https://omer1916.github.io/ustaworld/sitemap.xml

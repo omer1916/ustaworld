@@ -1,4 +1,4 @@
-/* Bağlantı · site yöneticisi (ortaklar) girişi
+/* Ustaworld · site yöneticisi (ortaklar) girişi
    Üye girişinden ayrıdır: #/admin. Şifrenin kendisi hiçbir yerde tutulmaz; yalnızca
    PBKDF2-SHA256 özeti (geri çevrilemez) aşağıdaki listede durur.
 

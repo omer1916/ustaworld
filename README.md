@@ -1,4 +1,4 @@
-# Bağlantı · Etkinlik Portalı (tıklanabilir prototip)
+# Ustaworld · Etkinlik Portalı (tıklanabilir prototip)
 
 “Proje ön sunum” dosyasındaki 22 slaytta anlatılan sosyal içerik ve topluluk platformunun çalışan web prototipi.
 Telefonda, tablette ve bilgisayarda çalışır. Kurulum ya da derleme adımı gerektirmez.

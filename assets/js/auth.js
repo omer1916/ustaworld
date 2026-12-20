@@ -1,4 +1,4 @@
-/* Bağlantı · hesap ve oturum (göstermelik)
+/* Ustaworld · hesap ve oturum (göstermelik)
    Sunucu yoktur: tek hesap ve verileri bu tarayıcının localStorage'ında tutulur.
    Şifre düz metin saklanmaz; WebCrypto PBKDF2-SHA256 (210.000 tur, 16 bayt rastgele tuz) özeti saklanır.
    Not: İstemci tarafı bir prototiptir. Tarayıcı deposuna erişen biri kaydı değiştirebilir;
@@ -109,6 +109,21 @@
   function takeFlash() { const m = ss.get(KEYS.flash); ss.del(KEYS.flash); return m; }
   function go(hash) { history.replaceState(null, '', hash); location.reload(); }
 
+  /* ---------- kurum e-postası ----------
+     Şimdilik yalnızca Bursa Uludağ Üniversitesi: öğrenciler numara@ogr.uludag.edu.tr,
+     akademik / idari personel ad@uludag.edu.tr. Alan adı TAM eşleşmelidir
+     (x@sahte.uludag.edu.tr veya x@uludag.edu.tr.kotu.com kabul edilmez). */
+  const EDU = [
+    { domain: 'ogr.uludag.edu.tr', kind: 'ogrenci', role: 'uye', label: 'Öğrenci' },
+    { domain: 'uludag.edu.tr', kind: 'personel', role: 'akademisyen', label: 'Akademik / idari personel' }
+  ];
+  function eduOf(email) {
+    const m = /^([a-z0-9._%+-]{1,64})@([a-z0-9.-]+)$/.exec(String(email || '').trim().toLowerCase());
+    if (!m) return null;
+    const e = EDU.find((x) => x.domain === m[2]);
+    return e ? { ...e, local: m[1] } : null;
+  }
+
   /* ---------- doğrulama ---------- */
   const RX = { email: /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, username: /^[a-z0-9_.]{3,20}$/ };
   function strength(pw) {
@@ -130,7 +145,12 @@
     const e = {};
     if (d.name.trim().length < 3 || d.name.trim().length > 40) e.name = 'Adını ve soyadını yaz (3–40 karakter).';
     if (!RX.username.test(d.username.trim().toLowerCase())) e.username = 'Kullanıcı adı 3–20 karakter olmalı; yalnızca a-z, rakam, nokta ve alt çizgi.';
-    if (!RX.email.test(d.email.trim()) || d.email.trim().length > 254) e.email = 'Geçerli bir e-posta adresi yaz (ör. ad@ornek.com).';
+    const edu = eduOf(d.email);
+    if (!RX.email.test(d.email.trim()) || d.email.trim().length > 254) e.email = 'Geçerli bir e-posta adresi yaz.';
+    else if (!edu) e.email = 'Şimdilik yalnızca Uludağ Üniversitesi e-postasıyla kayıt olunabiliyor: öğrenciler numara@ogr.uludag.edu.tr, personel ad@uludag.edu.tr.';
+    else if (edu.kind === 'ogrenci' && !/^\d{5,15}$/.test(edu.local)) e.email = 'Öğrenci e-postası öğrenci numaranla başlamalı (ör. 032190045@ogr.uludag.edu.tr).';
+    // Hesap türü seçilmez; e-posta uzantısından gelir
+    if (edu) { d.role = edu.role; if (edu.kind === 'ogrenci') d.studentNo = edu.local; }
     const pe = passwordError(d.password); if (pe) e.password = pe;
     if (!e.password && d.password !== d.confirm) e.confirm = 'Şifreler eşleşmiyor.';
     if ((K.ROLES[d.role] ? d.role : 'uye') === 'uye') {
@@ -139,7 +159,8 @@
       if (d.grad) {
         const y = +String(d.gradYear || '').trim(), now = new Date().getFullYear();
         if (!/^\d{4}$/.test(String(d.gradYear || '').trim()) || y < 1960 || y > now) e.gradYear = `Mezuniyet yılını yaz (1960–${now}).`;
-      } else if (!/^[0-9A-Za-z]{4,15}$/.test((d.studentNo || '').trim())) e.studentNo = 'Öğrenci numaranı yaz (4–15 harf ya da rakam).';
+      }
+      // Öğrenci numarası ayrıca sorulmaz: öğrenci e-postasının @ öncesi kısmıdır
     }
     if (d.note && d.note.trim().length > 300) e.note = 'Tanıtım en fazla 300 karakter olabilir.';
     if (!d.consent) e.consent = 'Devam etmek için kullanım koşullarını ve aydınlatma metnini onayla.';
@@ -147,11 +168,68 @@
   }
 
   /* ---------- işlemler ---------- */
-  async function register(d) {
+  /* ---------- e-posta doğrulama kodu ----------
+     Kayıt iki adımlıdır: form → kurum e-postasına 6 haneli kod → kod girilince hesap açılır.
+     Kodun kendisi saklanmaz; yalnızca tuzlu özeti, son kullanma zamanı ve deneme sayısı tutulur.
+     SUNUCU YOK: e-posta gönderilemediği için sendCode() kodu ekranda “demo kodu” olarak gösterir.
+     Sunucu kurulunca sendCode() içi e-posta servisine (SMTP / API) istek atacak şekilde değiştirilir;
+     o durumda kod üretimi ve karşılaştırması da sunucuya taşınmalıdır. */
+  const CODE_TTL = 10 * 60000, CODE_TRIES = 5, RESEND_MS = 60000, PENDING_KEY = 'baglanti-pending-reg';
+  let demoCode = null;
+  const readPending = () => readJSON(ss, PENDING_KEY);
+  function newCode() { const a = new Uint32Array(1); crypto.getRandomValues(a); return String(a[0] % 1000000).padStart(6, '0'); }
+  function sendCode(email, code) {
+    // TODO(sunucu): POST /api/verify-code { email } — kod sunucuda üretilip e-postayla gönderilecek
+    demoCode = code;
+    return { demo: true };
+  }
+  function issueCode(p) {
+    const code = newCode();
+    p.salt = newSalt(); p.codeHash = sha256(p.salt + ':' + code);
+    p.exp = Date.now() + CODE_TTL; p.sentAt = Date.now(); p.tries = 0;
+    ss.set(PENDING_KEY, JSON.stringify(p));
+    sendCode(p.account.email, code);
+  }
+  async function startRegister(d) {
     const errors = validateRegister(d);
     if (Object.keys(errors).length) return { ok: false, errors };
     const a = makeAccount(d, false);
-    await setPassword(a, d.password);
+    await setPassword(a, d.password);      // düz şifre bekleyen kayıtta da tutulmaz
+    a.eduKind = eduOf(a.email).kind;
+    issueCode({ account: a });
+    return { ok: true, email: a.email };
+  }
+  function pendingRegister() {
+    const p = readPending(); if (!p || !p.account) return null;
+    return { email: p.account.email, kind: p.account.eduKind, exp: p.exp, sentAt: p.sentAt, triesLeft: Math.max(0, CODE_TRIES - (p.tries || 0)), resendIn: Math.max(0, p.sentAt + RESEND_MS - Date.now()), demoCode };
+  }
+  function resendCode() {
+    const p = readPending(); if (!p) return { ok: false, error: 'Bekleyen kayıt yok; formu yeniden doldur.' };
+    const wait = p.sentAt + RESEND_MS - Date.now();
+    if (wait > 0) return { ok: false, error: `Yeni kod için ${Math.ceil(wait / 1000)} saniye bekle.` };
+    issueCode(p);
+    return { ok: true };
+  }
+  function cancelRegister() { ss.del(PENDING_KEY); demoCode = null; }
+  async function verifyRegister(code) {
+    const p = readPending(); if (!p) return { ok: false, error: 'Bekleyen kayıt bulunamadı; formu yeniden doldur.', reset: true };
+    code = String(code || '').replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) return { ok: false, error: 'Kod 6 haneli bir sayı olmalı.' };
+    if (Date.now() > p.exp) return { ok: false, error: 'Kodun süresi doldu. Yeni kod iste.' };
+    if ((p.tries || 0) >= CODE_TRIES) return { ok: false, error: 'Çok fazla hatalı deneme. Yeni kod iste.' };
+    if (!safeEqual(sha256(p.salt + ':' + code), p.codeHash)) {
+      p.tries = (p.tries || 0) + 1; ss.set(PENDING_KEY, JSON.stringify(p));
+      const left = CODE_TRIES - p.tries;
+      return { ok: false, error: left > 0 ? `Kod hatalı. Kalan deneme: ${left}.` : 'Çok fazla hatalı deneme. Yeni kod iste.' };
+    }
+    const a = p.account;
+    a.emailVerified = true; a.verifiedAt = Date.now();
+    cancelRegister();
+    return finishRegister(a);
+  }
+  // Eski tek adımlı kayıt (doğrulamasız) artık kullanılmaz; çağrılırsa doğrulama adımını başlatır
+  async function register(d) { return startRegister(d); }
+  function finishRegister(a) {
     a.lastLogin = Date.now();
     // Kulüp başvurusu: yöneticinin onay listesine düşer (eski hesabın başvurusu silinir)
     const old = auth.account;
@@ -202,7 +280,7 @@
   }
   function logout() {
     if (mode === 'account') { rotateToken(); writeAuth(); clearSession(); flash('Çıkış yapıldı.'); go('#/giris'); }
-    else { K.state.onboarded = false; K.save(); flash('Demodan çıkıldı.'); go('#/hosgeldin'); }
+    else { K.state.onboarded = false; K.save(); flash('Demodan çıkıldı.'); go('#/giris'); }
   }
   function deleteAccount() {
     if (auth.account && auth.account.appId) K.writeApps(K.readApps().filter((x) => x.id !== auth.account.appId));
@@ -210,7 +288,7 @@
     ls.del(KEYS.account); clearSession();
     ls.set(KEYS.active, 'demo');
     flash('Hesabın ve tüm verilerin silindi.');
-    go('#/hosgeldin');
+    go('#/giris');
   }
   function switchToDemo(role) {
     const s = readJSON(ls, KEYS.demo) || window.SEED();
@@ -256,6 +334,7 @@
     if (typeof p.name === 'string' && p.name.trim().length >= 3) auth.account.name = p.name.trim().slice(0, 40);
     if (typeof p.city === 'string') auth.account.city = p.city.trim().slice(0, 30);
     if (typeof p.dept === 'string') auth.account.dept = p.dept.trim().slice(0, 60);
+    if (typeof p.phone === 'string') auth.account.phone = p.phone.trim().slice(0, 20);
     writeAuth();
   }
   function record() {
@@ -266,7 +345,8 @@
 
   window.Auth = {
     sampleOpen, loginSample,
-    mode, strength, validateRegister,
+    mode, strength, validateRegister, eduOf, EDU: EDU.map((x) => ({ ...x })),
+    startRegister, verifyRegister, resendCode, cancelRegister, pendingRegister,
     account: () => auth.account,
     session,
     isAuthed: () => (mode === 'account' ? !!session() : !!K.state.onboarded),

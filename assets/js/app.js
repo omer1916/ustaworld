@@ -1,4 +1,4 @@
-/* Bağlantı · yönlendirme, kabuk, etkileşimler */
+/* Ustaworld · yönlendirme, kabuk, etkileşimler */
 (function () {
   'use strict';
   const K = window.Core;
@@ -58,12 +58,25 @@
       ['etkinlikler', '#/etkinlikler', 'calendar', 'Etkinlikler'],
       ['sponsorlar', '#/sponsorlar', 'gift', 'Sponsorlar & sayfalar'],
       ['ilanlar', '#/ilanlar', 'briefcase', 'İş & staj ilanları'],
+      ['projeler', '#/projeler', 'layers', 'Projeler'],
+      ['egitimler', '#/egitimler', 'school', 'Eğitimler', (state.trainings || []).filter((t) => t.status === 'pending' && K.isInstructor(t)).length],
+      ['edergi', '#/edergi', 'file', 'E-dergi'],
       ['medya', '#/medya', 'image', 'Medya arşivi'],
       ['uyeler', '#/uyeler', 'userPlus', 'Kişiler', state.connections.incoming.length]
     ];
   }
+  // Hesap menüsündeki görünüm geçişi (demo: tüm roller; gerçek hesap: yalnızca sahip olunan görünümler)
+  function roleSwitch() {
+    const roles = K.allowedRoles();
+    if (roles.length < 2) return '';
+    const head = K.mode === 'account' ? 'Görünümü değiştir' : 'Demo rolü';
+    return `<hr><div class="menu-label">${head}</div>
+      ${roles.map((k) => `<button role="menuitemradio" aria-checked="${state.role === k}" data-action="set-role" data-role="${k}">${K.mode === 'account' && k === 'uye' ? 'Kişisel hesabım' : k === 'akademisyen' ? 'Akademisyen · topluluk yöneticisi' : K.ROLES[k].label}</button>`).join('')}`;
+  }
   function renderShell(r) {
-    const key = r.name === 'topluluk' ? 'topluluklar' : r.name === 'etkinlik' ? 'etkinlikler' : r.name === 'sayfa' && !(r.id === K.BRAND_PAGE && K.isBrand()) ? 'sponsorlar' : r.name;
+    // Gerçek hesapta sahip olunmayan görünümde kalınmaz (ör. görev geri alındıysa)
+    if (K.mode === 'account' && !K.allowedRoles().includes(state.role)) { state.role = K.allowedRoles()[0] || 'uye'; K.sync(); save(); }
+    const key = r.name === 'proje' ? 'projeler' : r.name === 'topluluk' ? 'topluluklar' : r.name === 'etkinlik' ? 'etkinlikler' : r.name === 'sayfa' && !(r.id === K.BRAND_PAGE && K.isBrand()) ? 'sponsorlar' : r.name;
     const m = me();
     setHTML(els.sidebar, navItems().map(([k, href, ic, label, count]) => `<a class="nav-link" data-sec="${k}" href="${href}" ${k === key ? 'aria-current="page"' : ''} title="${label}">${icon(ic)}<span>${label}</span>${count ? `<span class="count">${count}</span>` : ''}</a>`).join(''));
 
@@ -72,21 +85,22 @@
     const acc = [];
     if (K.isBrand()) acc.push(['sayfa:kuzey', '#/sayfa/kuzey', 'chart', 'Sayfam & istatistik']);
     if (K.isManager()) acc.push(['yonetim', '#/yonetim', 'shield', 'Yönetim paneli', pending]);
+    if (K.isAcademic()) acc.push(['akademisyen', '#/akademisyen', 'school', 'Akademisyen paneli']);
     if (K.isSite()) acc.push(['admin-out', '#/admin', 'lock', 'Yönetici oturumu']);
-    if (K.isSite()) acc.push(['site', '#/site', 'shield', 'Site yönetimi', K.readApps().filter((a) => a.status === 'review').length + state.memberRequests.filter((x) => x.stage === 'site').length + state.tagAlerts.filter((a) => a.status === 'open').length]);
+    if (K.isSite()) acc.push(['site', '#/site', 'shield', 'Site yönetimi', K.readApps().filter((a) => a.status === 'review').length + state.memberRequests.filter((x) => x.stage === 'site').length + state.tagAlerts.filter((a) => a.status === 'open').length + (state.ads || []).filter((a) => a.status === 'review').length + (state.promos || []).filter((x) => x.status === 'review').length]);
+    acc.push(['geribildirim', '#/geribildirim', 'message', 'Geri bildirim gönder']);
     acc.push(['kaydedilenler', '#/kaydedilenler', 'bookmark', 'Kaydedilenler'], ['ayarlar', '#/ayarlar', 'settings', 'Ayarlar & gizlilik']);
     const accKey = r.name === 'sayfa' && r.id === K.BRAND_PAGE && K.isBrand() ? 'sayfa:kuzey' : r.name;
     setHTML($('#account-btn'), avatar({ ...m, kind: 'user' }, 'sm'));
-    $('#account-btn').toggleAttribute('data-active', ['profil', 'kaydedilenler', 'ayarlar', 'yonetim', 'site'].includes(accKey) || accKey === 'sayfa:kuzey' || (r.name === 'kisi' && r.id === state.me));
+    $('#account-btn').toggleAttribute('data-active', ['profil', 'kaydedilenler', 'ayarlar', 'yonetim', 'site', 'akademisyen', 'geribildirim'].includes(accKey) || accKey === 'sayfa:kuzey' || (r.name === 'kisi' && r.id === state.me));
     setHTML($('[data-popover="account"]'), `
       <a class="pop-me" href="#/profil">${avatar({ ...m, kind: 'user' }, 'md')}<span class="grow"><b>${esc(m.name)}</b><span>${K.mode === 'account' ? esc(window.Auth.account()?.email || '') : 'Demo modu · hesapsız'}</span><span>${esc(K.ROLES[state.role].label)} · Profilini gör</span></span></a>
       <hr>
       ${acc.map(([k, href, ic, label, count]) => `<a href="${href}" ${k === accKey ? 'aria-current="page"' : ''}>${icon(ic)}<span class="grow">${label}</span>${count ? `<span class="count">${count}</span>` : ''}</a>`).join('')}
       <button data-action="toggle-theme">${icon(state.theme === 'dark' ? 'sun' : 'moon')}${state.theme === 'dark' ? 'Açık temaya geç' : 'Koyu temaya geç'}</button>
-      <hr><div class="menu-label">Demo rolü</div>
-      ${Object.entries(K.ROLES).filter(([k]) => k !== 'site').map(([k, v]) => `<button role="menuitemradio" aria-checked="${state.role === k}" data-action="set-role" data-role="${k}">${v.label}</button>`).join('')}
+      ${roleSwitch()}
       <hr>
-      <a href="#/hosgeldin">${icon('sparkle')}Tanıtım ve SSS</a>
+      <a href="#/sss">${icon('info')}Sık sorulan sorular</a>
       <button data-action="reset-demo">${icon('refresh')}${K.mode === 'account' ? 'Hesap verilerini sıfırla' : 'Demoyu sıfırla'}</button>
       <hr>
       ${K.mode === 'account' ? `<button data-action="logout">${icon('logout')}Çıkış yap</button>` : `<a href="#/kayit">${icon('userPlus')}Kayıt ol</a><button data-action="logout">${icon('logout')}Demodan çık</button>`}`);
@@ -106,14 +120,14 @@
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', state.theme);
     const meta = $('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', state.theme === 'dark' ? '#0E0F13' : '#F3F4F7');
+    if (meta) meta.setAttribute('content', state.theme === 'dark' ? '#0B0D1A' : '#F5F4FA');
   }
 
   /* =============== yönlendirme =============== */
-  const PUBLIC_ROUTES = ['hosgeldin', 'giris', 'kayit', 'sss', 'admin'];
+  const PUBLIC_ROUTES = ['hosgeldin', 'giris', 'kayit', 'sss', 'admin', 'hakkimizda'];
   function render(opts = {}) {
     const r = parseHash();
-    if (!window.Auth.isAuthed() && !PUBLIC_ROUTES.includes(r.name) && !(r.name === 'site' && K.isSite())) { location.replace(K.mode === 'account' ? '#/giris' : '#/hosgeldin'); return; }
+    if (!window.Auth.isAuthed() && !PUBLIC_ROUTES.includes(r.name) && !(r.name === 'site' && K.isSite())) { location.replace('#/giris'); return; }
     const fn = Object.prototype.hasOwnProperty.call(V, r.name) && !['discoverResults', 'galleryList', 'msgBubble', 'notfound'].includes(r.name) ? V[r.name] : V.notfound;
     const view = fn(r);
     const layout = view.layout || '';
@@ -123,7 +137,7 @@
     setHTML(els.main, view.html);
     setHTML(els.rail, layout ? '' : (view.rail || rail()));
     renderShell(r);
-    document.title = `${view.title} · Bağlantı`;
+    document.title = `${view.title} · Ustaworld`;
     const routeKey = r.path;
     els.main.classList.remove('route-enter');
     if (routeKey !== lastRoute && !opts.keepScroll) {
@@ -201,12 +215,14 @@
 
   /* ---------- gönderi oluşturucu ---------- */
   let cs = null;
-  const ALLOWED = { uye: ['post'], moderator: ['post', 'event', 'announcement'], yonetici: ['post', 'event', 'announcement', 'sponsor'], marka: ['post'] };
+  const ALLOWED = { uye: ['post'], moderator: ['post', 'event', 'announcement'], yonetici: ['post', 'event', 'announcement', 'sponsor'], marka: ['post'], akademisyen: ['post', 'event', 'announcement', 'sponsor'] };
+  // Yönettiği topluluk yoksa (ör. danışmanlık atanmamış akademisyen) yalnızca gönderi
+  const allowedTypes = () => (K.isManager() ? ALLOWED[state.role] : null) || ['post'];
   const TYPE_LABEL = { post: 'Gönderi', event: 'Etkinlik', announcement: 'Duyuru', sponsor: 'Sponsor ihtiyacı' };
   const FEELINGS = ['😊 mutlu', '🤩 heyecanlı', '🙏 minnettar', '🏕️ kampta', '🎵 müzik dinliyor', '🚴 pedal çeviriyor', '☕ kahve molasında'];
 
   function openComposer(o = {}) {
-    const allowed = ALLOWED[state.role];
+    const allowed = allowedTypes();
     const editing = o.editId && state.posts.find((p) => p.id === o.editId);
     if (editing) {
       cs = { editId: editing.id, type: editing.type, text: editing.text, media: editing.media.slice(), location: editing.location || '', feeling: editing.feeling || '', visibility: editing.visibility, target: editing.community || '', showLoc: !!editing.location, showFeel: !!editing.feeling, ev: {}, need: {} };
@@ -215,7 +231,7 @@
       let target = o.community || '';
       if (type !== 'post' && !K.MANAGED.includes(target)) target = K.MANAGED[0];
       if (type === 'post' && target && !K.canPostIn(C(target))) target = '';
-      cs = { type, text: '', media: [], location: '', feeling: '', visibility: type === 'announcement' ? 'Topluluk üyeleri' : 'Herkese açık', target, showLoc: false, showFeel: !!o.feeling, ev: { title: '', date: '', time: '19:00', location: '', link: '', capacity: '', audience: 'herkes', partners: [], cover: '', formMode: 'none', formLink: '', form: { fields: ['phone'], questions: [] } }, need: { title: '', category: 'Ürün', goal: 10, deadline: '' } };
+      cs = { type, text: '', media: [], location: '', feeling: '', visibility: type === 'announcement' ? 'Topluluk üyeleri' : 'Herkese açık', target, showLoc: false, showFeel: !!o.feeling, ev: { title: '', date: '', time: '19:00', location: '', link: '', social: '', capacity: '', audience: 'herkes', partners: [], cover: '', formMode: 'none', formLink: '', form: { fields: ['phone'], questions: [] } }, need: { title: '', category: 'Ürün', goal: 10, deadline: '' } };
     }
     renderComposer();
     if (o.pick) setTimeout(() => $('#compose-file')?.click(), 50);
@@ -226,7 +242,7 @@
     return { ...me(), kind: 'user' };
   }
   function renderComposer() {
-    const allowed = ALLOWED[state.role];
+    const allowed = allowedTypes();
     const who = composerIdentity();
     const max = 1000;
     const targets = cs.type === 'post'
@@ -251,6 +267,7 @@
         <div class="field"><label for="ev-cap">Kontenjan <span class="muted">(isteğe bağlı)</span></label><input class="input" type="number" min="1" max="100000" id="ev-cap" data-cs="ev.capacity" value="${esc(cs.ev.capacity)}" placeholder="Sınırsız" inputmode="numeric"><span class="xs muted">Girersen katılım istekleri onayınla kesinleşir; doluluk çubuğu onayladıkça dolar.</span></div>
         <div class="field"><label for="ev-aud">Kimler katılabilir? *</label><select class="select" id="ev-aud" data-cs="ev.audience">${[['herkes', 'Herkes'], ['uyeler', 'Yalnızca topluluk üyeleri']].map(([v, l]) => `<option value="${v}" ${cs.ev.audience === v ? 'selected' : ''}>${l}</option>`).join('')}</select><span class="xs muted">Etkinlik kartında herkese gösterilir; üyelere özelse diğerleri katılamaz.</span></div>
         <div class="field full"><label for="ev-link">Konum ya da toplantı bağlantısı <span class="muted">(isteğe bağlı)</span></label><input class="input" type="url" id="ev-link" data-cs="ev.link" value="${esc(cs.ev.link)}" maxlength="300" inputmode="url" placeholder="https://maps.app.goo.gl/… ya da https://meet.google.com/…"><span class="xs muted">Konum ya da bağlantıdan en az birini yaz. Çevrimiçi etkinlikte konumu boş bırakabilirsin.</span></div>
+        <div class="field full"><label for="ev-social">Sosyal medya paylaşımı <span class="muted">(isteğe bağlı)</span></label><input class="input" type="url" id="ev-social" data-cs="ev.social" value="${esc(cs.ev.social || '')}" maxlength="300" inputmode="url" placeholder="https://www.instagram.com/p/…"><span class="xs muted">Etkinlikle ilgili Instagram, X, TikTok, YouTube, LinkedIn, Facebook ya da Threads paylaşımı varsa linkini ekle; kartta ikonun yanında görünür. Sonradan etkinlik sayfasından da ekleyebilirsin.</span></div>
         <div class="field full"><span class="label">Etkinlik fotoğrafı <span class="muted">(isteğe bağlı)</span></span>${K.safePhoto(cs.ev.cover) ? `<div class="ev-cover-prev"><img src="${cs.ev.cover}" alt="Seçilen etkinlik fotoğrafı"><div class="btn-row"><label class="btn btn-sm">${icon('image', 'ico-sm')}Değiştir<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="cs-ev-cover"></label><button type="button" class="btn btn-sm btn-ghost" data-action="cs-ev-cover-del">Kaldır</button></div></div>` : `<label class="btn btn-sm" style="align-self:flex-start">${icon('image', 'ico-sm')}Fotoğraf seç<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="cs-ev-cover"></label><span class="xs muted">Seçmezsen kategoriye uygun bir çizim kullanılır. JPG, PNG ya da WebP · en fazla 10 MB.</span>`}</div>
         ${formBuilder()}
         <fieldset class="field full" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Ortak etkinlik (isteğe bağlı)</legend><div class="row" style="flex-wrap:wrap;gap:6px">${otherComms.map((c) => `<label class="chip" style="cursor:pointer"><input type="checkbox" data-cs-partner value="${c.id}" ${cs.ev.partners.includes(c.id) ? 'checked' : ''} style="accent-color:var(--brand-strong)">${esc(c.name)}</label>`).join('')}</div></fieldset>
@@ -346,13 +363,15 @@
       if (!ev.title.trim() || !start) return toast('Etkinlik adı ve tarih gerekli.', 'info');
       if (ev.link.trim() && !link) return toast('Bağlantı https:// ile başlayan geçerli bir adres olmalı.', 'info');
       if (!ev.location.trim() && !link) return toast('Konum ya da bağlantıdan en az birini yaz.', 'info');
+      const soc = (ev.social || '').trim() ? K.socialOf(ev.social) : null;
+      if ((ev.social || '').trim() && !soc) return toast('Sosyal medya linki https:// ile başlayan bir Instagram, X, TikTok, YouTube, LinkedIn, Facebook ya da Threads adresi olmalı.', 'info');
       let form = null, formLink = '';
       if (ev.formMode === 'site') {
         const cf = cleanForm(ev.form);
         if (cf.error) return toast(cf.error, 'info');
         form = cf.form;
       }
-      const e = { id: uid('e'), title: ev.title.trim(), communities: [cs.target, ...ev.partners], start, cover: K.safePhoto(ev.cover), location: ev.location.trim() || (/maps|goo\.gl|yandex/.test(link) ? 'Haritadaki konum' : 'Çevrimiçi'), locLink: link, form, formLink, responses: [], category: C(cs.target).category, going: 1, capacity: +ev.capacity > 0 ? Math.min(100000, Math.floor(+ev.capacity)) : 0, audience: ev.audience === 'uyeler' ? 'uyeler' : 'herkes', attending: true, interested: false, sponsors: [], scene: C(cs.target).scene, desc: text || 'Ayrıntılar yakında.' };
+      const e = { id: uid('e'), title: ev.title.trim(), communities: [cs.target, ...ev.partners], start, cover: K.safePhoto(ev.cover), location: ev.location.trim() || (/maps|goo\.gl|yandex/.test(link) ? 'Haritadaki konum' : 'Çevrimiçi'), locLink: link, form, formLink, responses: [], category: C(cs.target).category, going: 1, capacity: +ev.capacity > 0 ? Math.min(100000, Math.floor(+ev.capacity)) : 0, audience: ev.audience === 'uyeler' ? 'uyeler' : 'herkes', attending: true, interested: false, sponsors: [], scene: C(cs.target).scene, desc: text || 'Ayrıntılar yakında.', social: soc ? [{ id: uid('sm'), net: soc.net, url: soc.url, by: state.me, ts: Date.now() }] : [] };
       state.events.push(e);
       post.event = e.id;
       if (!post.text) post.text = `Yeni etkinlik: ${e.title}`;
@@ -466,7 +485,7 @@
   A['toggle-theme'] = () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; applyTheme(); save(true); refresh(); };
   A['close-modal'] = closeModal;
   A['confirm-ok'] = () => { const fn = onConfirm; onConfirm = null; closeModal(); fn && fn(); };
-  A['set-role'] = (el) => { if (!K.ROLES[el.dataset.role] || el.dataset.role === 'site') return; state.role = el.dataset.role; K.sync(); refresh(); toast(`Rol: ${K.ROLES[state.role].label}`); };
+  A['set-role'] = (el) => { if (!K.allowedRoles().includes(el.dataset.role)) return toast('Bu görünüm için hesabında yetki yok', 'info'); state.role = el.dataset.role; K.sync(); refresh(); toast(`Rol: ${K.ROLES[state.role].label}`); };
   A['enter-demo'] = (el) => {
     const r = el.dataset.role || 'uye';
     if (K.mode === 'account') return window.Auth.switchToDemo(r);
@@ -505,7 +524,7 @@
   A['cs-remove-media'] = (el) => { cs.media.splice(+el.dataset.i, 1); renderComposer(); };
   A['cs-sample'] = () => { const pool = ['mountain', 'camp', 'forest', 'sea', 'coffee', 'music', 'bike', 'city']; cs.media.push({ scene: pool[Math.floor(Math.random() * pool.length)] }); renderComposer(); };
   A['cs-draft'] = () => { if (!cs.text.trim() && !cs.media.length) return toast('Boş taslak kaydedilemez.', 'info'); const d = { ...cs }; delete d.draftIndex; state.drafts.unshift(JSON.parse(JSON.stringify(d))); save(); closeModal(); toast('Taslak kaydedildi'); };
-  A['cs-load-draft'] = () => { cs = { ...JSON.parse(JSON.stringify(state.drafts[0])), draftIndex: 0 }; if (!ALLOWED[state.role].includes(cs.type)) cs.type = 'post'; renderComposer(); };
+  A['cs-load-draft'] = () => { cs = { ...JSON.parse(JSON.stringify(state.drafts[0])), draftIndex: 0 }; if (!allowedTypes().includes(cs.type)) cs.type = 'post'; renderComposer(); };
 
   // Beğenenler: örnek veride beğenen listesi tutulmadığı için gönderiye göre sabit bir sırayla üyelerden seçilir
   A['show-likes'] = (el) => {
@@ -533,12 +552,24 @@
   A['delete-post'] = (el) => confirmModal({ title: 'Gönderiyi sil', text: 'Bu gönderi kalıcı olarak silinecek. Bu işlem geri alınamaz.', ok: 'Sil', danger: true, onOk: () => { state.posts = state.posts.filter((p) => p.id !== el.dataset.id); refresh(); toast('Gönderi silindi'); } });
   A['comm-settings'] = (el) => { if (!K.isAdmin() || !K.MANAGED.includes(el.dataset.id)) return; UI.adminComm = el.dataset.id; location.hash = '#/yonetim?tab=ayarlar'; };
   A['mod-remove-post'] = (el) => confirmModal({ title: 'Gönderiyi kaldır', text: 'Gönderi topluluktan kalıcı olarak kaldırılacak ve paylaşan kişiye bildirim gidecek. İşlem denetim kayıtlarına eklenir.', ok: 'Gönderiyi kaldır', danger: true, onOk: () => { const p = state.posts.find((x) => x.id === el.dataset.id); if (!p || !p.community || !K.manages(p.community)) return; const who = entity(p.author)?.name || 'Bir üye'; state.posts = state.posts.filter((x) => x !== p); state.audit.push({ ts: Date.now(), who: state.me, text: `${who} kişisinin gönderisi kaldırıldı (${C(p.community).name})` }); refresh(); toast('Gönderi kaldırıldı'); } });
+  let reportShot = '';
   A.report = (el) => {
+    reportShot = '';
+    const kind = el.dataset.kind;
     const reasons = ['Spam veya yanıltıcı', 'Taciz / nefret söylemi', 'Sahte hesap', 'Telif ihlali', 'Kişisel veri paylaşımı', 'Diğer'];
-    openModal({ title: `${esc(el.dataset.kind)} bildir`, form: 'report', formAttrs: `data-kind="${esc(el.dataset.kind)}" data-id="${esc(el.dataset.id)}"`,
-      body: `<p class="small muted">Bildirimin anonimdir. Moderatörler öncelik ve risk sınıfına göre inceler.</p><div class="radio-list" role="radiogroup" aria-label="Bildirme nedeni">${reasons.map((x, i) => `<label class="radio-item"><input type="radio" name="reason" value="${x}" ${i === 0 ? 'checked' : ''}>${x}</label>`).join('')}</div><div class="field"><label for="rp-note">Ek açıklama (isteğe bağlı)</label><textarea class="textarea" id="rp-note" name="note" maxlength="500" style="min-height:80px"></textarea></div>`,
-      foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-danger">Bildir</button>` });
+    const p = kind === 'Gönderi' ? post(el.dataset.id) : null;
+    const cv = kind === 'Sohbet' ? state.conversations.find((x) => x.id === el.dataset.id) : null;
+    const target = kind === 'Profil' ? U(el.dataset.id) : cv && cv.kind === 'user' ? U(cv.with) : null;
+    // Şikâyet ilgili topluluğun liderine ve site yöneticisine düşer: gönderide topluluk bellidir, üye şikâyetinde seçilir
+    const comms = Object.values(state.communities).filter((c) => c.joined || K.MANAGED.includes(c.id) || (target && (c.moderators.includes(target.id) || c.admins.includes(target.id))));
+    const commSel = p && p.community ? '' : `<div class="field"><label for="rp-comm">Hangi toplulukla ilgili?</label><select class="select" id="rp-comm" name="comm">${comms.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}<option value="">Topluluktan bağımsız (yalnızca site yönetimi)</option></select><span class="xs muted">Şikâyet bu topluluğun liderine ve site yöneticisine iletilir.</span></div>`;
+    openModal({ title: target ? `${esc(target.name)} kişisini şikâyet et` : `${esc(kind)} bildir`, form: 'report', formAttrs: `data-kind="${esc(kind)}" data-id="${esc(el.dataset.id)}"${target ? ` data-user="${esc(target.id)}"` : ''}`,
+      body: `<p class="small muted">Kimliğin şikâyet edilen kişiye gösterilmez. Topluluk lideri ve site yönetimi öncelik ve risk sınıfına göre inceler.</p><div class="radio-list" role="radiogroup" aria-label="Bildirme nedeni">${reasons.map((x, i) => `<label class="radio-item"><input type="radio" name="reason" value="${x}" ${i === 0 ? 'checked' : ''}>${x}</label>`).join('')}</div>${commSel}<div class="field"><label for="rp-note">Ne oldu? ${target ? '' : '<span class="muted">(isteğe bağlı)</span>'}</label><textarea class="textarea" id="rp-note" name="note" maxlength="500" style="min-height:80px"></textarea></div>
+        <div class="field"><span class="label">Ekran görüntüsü <span class="muted">(isteğe bağlı)</span></span><div id="rp-shot-box" class="rp-shot-box"><label class="btn btn-sm" style="align-self:flex-start">${icon('image', 'ico-sm')}Ekran görüntüsü ekle<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="report-shot"></label></div><span class="xs muted">JPG, PNG ya da WebP · en fazla 10 MB. Konum gibi gizli bilgiler silinir.</span></div>`,
+      foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-danger">${target ? 'Şikâyet et' : 'Bildir'}</button>` });
   };
+  A['report-shot-del'] = () => { reportShot = ''; const b = $('#rp-shot-box'); if (b) setHTML(b, `<label class="btn btn-sm" style="align-self:flex-start">${icon('image', 'ico-sm')}Ekran görüntüsü ekle<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="report-shot"></label>`); };
+  A['report-shot'] = (el) => { const r = state.reports.find((x) => x.id === el.dataset.id); if (r && K.safePhoto(r.shot)) openLightbox([{ src: r.shot, alt: 'Şikâyet ekran görüntüsü', caption: r.target }], 0); };
   A.lightbox = (el) => { const p = post(el.dataset.post); openLightbox(p.media.map((m) => ({ ...m, caption: entity(p.author)?.name })), +el.dataset.i); };
   A['lightbox-gallery'] = (el) => openLightbox(window.Views.V.galleryList(), +el.dataset.i);
   A['lightbox-scene'] = (el) => openLightbox([{ scene: el.dataset.scene, caption: 'Medya' }], 0);
@@ -546,9 +577,10 @@
   A['lb-next'] = () => { lb.i = (lb.i + 1) % lb.items.length; renderLightbox(); };
 
   A['open-story'] = (el) => openStory(el.dataset.id);
-  A['story-next'] = storyNext; A['story-prev'] = storyPrev; A['story-pause'] = storyPause; A['story-close'] = closeStory;
-  A['story-mute'] = (el) => { const s = state.stories.find((x) => x.id === el.dataset.id); s.muted = !s.muted; save(); toast(s.muted ? 'Hikâye sessize alındı; listenin sonunda gösterilecek' : 'Sessiz kaldırıldı'); renderStory(); };
-  A['story-hide'] = (el) => { const s = state.stories.find((x) => x.id === el.dataset.id); s.hidden = true; save(); closeStory(); toast('Bu topluluğun hikâyeleri gizlendi'); };
+  // Hikâye kapalıyken (sv=null) eski düğmelere gelen tıklamalar yok sayılır
+  A['story-next'] = () => { if (sv) storyNext(); }; A['story-prev'] = () => { if (sv) storyPrev(); }; A['story-pause'] = () => { if (sv) storyPause(); }; A['story-close'] = closeStory;
+  A['story-mute'] = (el) => { const s = state.stories.find((x) => x.id === el.dataset.id); if (!s || !sv) return; s.muted = !s.muted; save(); toast(s.muted ? 'Hikâye sessize alındı; listenin sonunda gösterilecek' : 'Sessiz kaldırıldı'); renderStory(); };
+  A['story-hide'] = (el) => { const s = state.stories.find((x) => x.id === el.dataset.id); if (!s) return; s.hidden = true; save(); closeStory(); toast('Bu topluluğun hikâyeleri gizlendi'); };
 
   A.join = (el) => { const c = C(el.dataset.id); if (c.type === 'Herkese açık') { c.joined = true; c.members++; toast(`${c.name} topluluğuna katıldın`); } else { c.requested = true; toast('Katılma isteğin yöneticiye iletildi'); } refresh(); };
   A['cancel-request'] = (el) => { C(el.dataset.id).requested = false; refresh(); toast('İstek geri çekildi'); };
@@ -627,6 +659,18 @@
     const csv = '\uFEFF' + rows.map((r) => r.map(cell).join(';')).join('\r\n');
     const slug = lower(e.title).replace(/[ğüşöçı]/g, (c) => ({ ğ: 'g', ü: 'u', ş: 's', ö: 'o', ç: 'c', ı: 'i' })[c]).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'etkinlik';
     if (downloadFile(`${slug}-kayitlar.csv`, csv, 'text/csv;charset=utf-8')) toast(`${e.responses.length} kayıt indirildi`);
+  };
+  // Aylık değerlendirme raporunu Excel'in açtığı CSV olarak indir
+  A['rate-report'] = (el) => {
+    if (!K.isManager() || !K.MANAGED.includes(el.dataset.id)) return;
+    const comm = C(el.dataset.id); const now = Date.now();
+    const evs = state.events.filter((x) => x.communities.includes(comm.id) && x.start < now).sort((a, b) => b.start - a.start);
+    if (!evs.length) return toast('Rapor için geçmiş etkinlik yok', 'info');
+    const cell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rows = [['Ay', 'Etkinlik', 'Tarih', 'Katılımcı', 'Ortalama puan', 'Değerlendirme sayısı']];
+    evs.forEach((x) => { const st = K.ratingStats(x); rows.push([new Intl.DateTimeFormat('tr-TR', { year: 'numeric', month: 'long' }).format(x.start), x.title, new Date(x.start).toLocaleDateString('tr-TR'), x.going, st.n ? st.avg.toFixed(2).replace('.', ',') : '', st.n]); });
+    const csv = '\uFEFF' + rows.map((r) => r.map(cell).join(';')).join('\r\n');
+    if (downloadFile(`${comm.id}-degerlendirme-raporu.csv`, csv, 'text/csv;charset=utf-8')) toast(`${evs.length} etkinliğin raporu indirildi`);
   };
   // Katılım istekleri: onay / ret / toplu onay
   const findReg = (el) => { const e = E(el.dataset.e); const r = e && (e.responses || []).find((x) => x.id === el.dataset.r); return e && r && K.canSeeResponses(e) ? { e, r } : null; };
@@ -751,7 +795,7 @@
   A['notif-open'] = (el) => { const n = state.notifications.find((x) => x.id === el.dataset.id); n.read = true; save(); location.hash = n.link; if (location.hash === n.link) render(); };
   A['notif-read-all'] = () => { K.myNotifs().forEach((n) => (n.read = true)); refresh(); toast('Tüm bildirimler okundu'); };
 
-  A['mod-act'] = (el) => { const r = state.reports.find((x) => x.id === el.dataset.id); r.status = el.dataset.do; state.audit.push({ ts: Date.now(), who: state.me, text: `${r.target}: ${r.status.toLocaleLowerCase('tr')} (${r.reason})` }); refresh(); toast(`Şikâyet sonuçlandı: ${r.status}`); };
+  A['mod-act'] = (el) => { const r = state.reports.find((x) => x.id === el.dataset.id); if (!r || !(K.isSite() || (K.isManager() && K.MANAGED.includes(r.community)))) return; const ACTS = ['Uyarı verildi', 'Kaldırıldı', 'Reddedildi', 'İtiraz edildi']; if (!ACTS.includes(el.dataset.do)) return; r.status = el.dataset.do; state.audit.push({ ts: Date.now(), who: state.me, text: `${r.target}: ${r.status.toLocaleLowerCase('tr')} (${r.reason})` }); refresh(); toast(`Şikâyet sonuçlandı: ${r.status}`); };
   // Lider onaylarken üyeye kendi topluluğunun etiketlerinden atar
   function decideMember(ref, ok, tags = []) {
     if (!K.isAdmin()) return;
@@ -797,6 +841,34 @@
     openModal({ title: 'Yöneticiyi kaldır', body: `<p class="small">Aşağıdaki satırı <b>assets/js/admin.js</b> içindeki <code>REVOKED</code> listesine ekle (ya da geliştiriciye gönder) ve yayına al. Sonra bu hesap bir daha giriş yapamaz; açık oturumu da geçersiz olur.</p><textarea class="textarea" id="rev-line" readonly rows="2" style="font-family:ui-monospace,monospace;font-size:12px">${esc(line)}</textarea>`, foot: `<button type="button" class="btn" data-action="close-modal">Kapat</button><button type="button" class="btn btn-primary" data-action="admin-copy" data-target="rev-line">Kopyala</button>` });
   };
   const siteBy = () => 'Site yöneticisi · ' + ((window.Admin.session() || {}).name || '');
+
+  /* ---------- akademisyen: lideri öğrenci numarasıyla ata, topluluğu sil ---------- */
+  const acadBy = (a) => `Akademisyen · ${a.title} ${a.name}`;
+  A['comm-delete'] = (el) => {
+    const a = K.myAcademic(); const c = C(el.dataset.id);
+    if (!a || !c || !K.advises(c.id)) return toast('Yalnızca danışmanı olduğun topluluğu silebilirsin', 'info');
+    const evs = state.events.filter((e) => e.communities.length === 1 && e.communities[0] === c.id).length;
+    const shared = state.events.filter((e) => e.communities.length > 1 && e.communities.includes(c.id)).length;
+    const posts = state.posts.filter((p) => p.community === c.id).length;
+    confirmModal({ title: 'Topluluğu sil', text: `<b>${esc(c.name)}</b> kalıcı olarak silinecek: ${num(posts)} gönderi, ${num(evs)} etkinlik, sponsor ihtiyaçları, etiketleri ve topluluk sohbeti kaldırılır.${shared ? ` ${num(shared)} ortak etkinlikten yalnızca bu topluluk çıkarılır.` : ''} <b>Bu işlem geri alınamaz.</b>`, ok: 'Kalıcı olarak sil', danger: true, onOk: () => {
+      const r = K.deleteCommunity(c.id); if (!r) return;
+      state.audit.push({ ts: Date.now(), who: state.me, by: acadBy(a), text: `${r.name} topluluğu silindi` });
+      notify('community', `<b>${esc(r.name)}</b> topluluğu danışman akademisyen tarafından kapatıldı`, '#/topluluklar');
+      refresh(); toast(`${r.name} silindi`);
+    } });
+  };
+
+  /* ---------- site yöneticisi: akademisyen ekle / kaldır / danışmanlık ---------- */
+  const ACAD_TITLES = ['Prof. Dr.', 'Doç. Dr.', 'Dr. Öğr. Üyesi', 'Öğr. Gör.', 'Arş. Gör.'];
+  A['acad-del'] = (el) => {
+    if (!K.isSite()) return;
+    const a = (state.academics || []).find((x) => x.id === el.dataset.id); if (!a) return;
+    confirmModal({ title: 'Akademisyeni kaldır', text: `<b>${esc(a.title)} ${esc(a.name)}</b> sistemden kaldırılsın mı? Danışmanı olduğu topluluklar silinmez; yalnızca akademisyen yetkileri (lider atama, topluluk silme) sona erer.`, ok: 'Kaldır', danger: true, onOk: () => {
+      state.academics = state.academics.filter((x) => x !== a);
+      state.audit.push({ ts: Date.now(), who: state.me, by: siteBy(), text: `${a.title} ${a.name} akademisyen kaydı kaldırıldı` });
+      refresh(); toast('Akademisyen kaldırıldı');
+    } });
+  };
   A['grad-review'] = (el) => {
     if (!K.isSite()) return;
     const ok = !!el.dataset.ok; let name, comm;
@@ -826,7 +898,7 @@
       foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>` });
   };
 
-  A['mod-remove'] = (el) => { const c = C(UI.adminComm); c.moderators = c.moderators.filter((x) => x !== el.dataset.id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(el.dataset.id).name} moderatörlükten alındı (${c.name})` }); refresh(); toast('Moderatör yetkisi kaldırıldı'); };
+  A['mod-remove'] = (el) => { const c = C(UI.adminComm); if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || c.admins.includes(el.dataset.id) || !U(el.dataset.id)) return; c.moderators = c.moderators.filter((x) => x !== el.dataset.id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(el.dataset.id).name} moderatörlükten alındı (${c.name})` }); refresh(); toast('Moderatör yetkisi kaldırıldı'); };
 
   A.unblock = (el) => { state.privacy.blocked.splice(+el.dataset.i, 1); refresh(); toast('Engel kaldırıldı'); };
   A['block-user'] = (el) => confirmModal({ title: 'Kullanıcıyı engelle', text: `<b>${esc(el.dataset.name)}</b> seni bulamayacak, mesaj gönderemeyecek ve içeriklerini görmeyeceksin. Ayarlardan geri alabilirsin.`, ok: 'Engelle', danger: true, onOk: () => { state.privacy.blocked.push(el.dataset.name); refresh(); toast('Kullanıcı engellendi'); } });
@@ -843,9 +915,9 @@
   A['close-account'] = () => (K.mode === 'account' && window.Auth.account()
     ? confirmModal({ title: 'Hesabını sil', text: `<b>${esc(window.Auth.account().email)}</b> hesabı, gönderilerin, mesajların ve ayarların kalıcı olarak silinecek. Bu işlem geri alınamaz.`, ok: 'Hesabı kalıcı olarak sil', danger: true, onOk: () => window.Auth.deleteAccount() })
     : openModal({ title: 'Hesabını kapat', body: `<p>Demo modunda kapatılacak bir hesap yok. Hesap kapatma akışını denemek için önce kayıt ol.</p>`, foot: '<button class="btn" data-action="close-modal">Vazgeç</button><a class="btn btn-primary" href="#/kayit">Kayıt ol</a>' }));
-  A['change-password'] = () => openModal({ title: window.Auth.sampleOpen() ? 'Şifre belirle' : 'Şifre değiştir', form: 'password', body: `${window.Auth.sampleOpen() ? `<div class="callout">${icon('info')}<span>Örnek hesabın henüz şifresi yok. Şifre belirlersen tek tıkla giriş kapanır; sonraki girişlerde bu şifreyi kullanırsın.</span></div><input type="hidden" name="old" value="">` : `<div class="field"><label for="pw-old">Mevcut şifre</label><input class="input" type="password" id="pw-old" name="old" autocomplete="current-password" required maxlength="128"></div>`}<div class="field"><label for="pw-new">Yeni şifre</label><input class="input" type="password" id="pw-new" name="new" autocomplete="new-password" minlength="8" maxlength="128" required><span class="xs muted">En az 8 karakter; harf ve rakam içermeli.</span></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Güncelle</button>` });
+  A['change-password'] = () => openModal({ title: window.Auth.sampleOpen() ? 'Şifre belirle' : 'Şifre değiştir', form: 'password', body: `${window.Auth.sampleOpen() ? `<div class="callout">${icon('info')}<span>Örnek hesabın henüz şifresi yok. Şifre belirlersen tek tıkla giriş kapanır; sonraki girişlerde bu şifreyi kullanırsın.</span></div><input type="hidden" name="old" value="">` : `<div class="field"><label for="pw-old">Mevcut şifre</label><input class="input" type="password" id="pw-old" name="old" autocomplete="current-password" required maxlength="128"></div>`}<div class="field"><label for="pw-new">Yeni şifre</label><input class="input" type="password" id="pw-new" name="new" autocomplete="new-password" minlength="8" maxlength="128" required><span class="xs muted">En az 8 karakter; harf ve rakam içermeli.</span></div><div class="field"><label for="pw-new2">Yeni şifre (tekrar)</label><input class="input" type="password" id="pw-new2" name="new2" autocomplete="new-password" minlength="8" maxlength="128" required aria-describedby="pw-new2-err"><span class="field-error" id="pw-new2-err" role="alert"></span></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Güncelle</button>` });
   const ppRow = (m) => `<div class="field"><span class="label">Profil fotoğrafı <span class="muted">(isteğe bağlı)</span></span><div class="pp-row" id="pp-row">${avatar({ ...m, kind: 'user' }, 'lg')}<label class="btn btn-sm">${icon('image', 'ico-sm')}${K.safePhoto(m.photo) ? 'Değiştir' : 'Fotoğraf seç'}<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="pp-file"></label>${K.safePhoto(m.photo) ? '<button type="button" class="btn btn-sm btn-ghost" data-action="pp-del">Kaldır</button>' : ''}</div><span class="xs muted">JPG, PNG ya da WebP · en fazla 10 MB. Kare olarak kırpılır.</span></div>`;
-  A['edit-profile'] = () => { const m = me(); openModal({ title: 'Profili düzenle', form: 'profile', body: `${K.isBrand() ? '' : ppRow(m)}<div class="field"><label for="pf-name">Ad soyad</label><input class="input" id="pf-name" name="name" value="${esc(m.name)}" required maxlength="40"></div><div class="field"><label for="pf-city">Şehir</label><input class="input" id="pf-city" name="city" value="${esc(m.city)}" maxlength="30"></div>${K.isBrand() ? '' : `<div class="field"><label for="pf-dept">Okul / bölüm</label><input class="input" id="pf-dept" name="dept" value="${esc(m.dept || '')}" maxlength="60" placeholder="Uludağ Üni. · Bilgisayar Müh."></div>`}<div class="field"><label for="pf-bio">Kısa biyografi</label><textarea class="textarea" id="pf-bio" name="bio" maxlength="160" style="min-height:90px">${esc(m.bio)}</textarea></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>` }); };
+  A['edit-profile'] = () => { const m = me(); openModal({ title: 'Profili düzenle', form: 'profile', body: `${K.isBrand() ? '' : ppRow(m)}<div class="field"><label for="pf-name">Ad soyad</label><input class="input" id="pf-name" name="name" value="${esc(m.name)}" required maxlength="40"></div><div class="field"><label for="pf-city">Şehir</label><input class="input" id="pf-city" name="city" value="${esc(m.city)}" maxlength="30"></div>${K.isBrand() ? '' : `<div class="field"><label for="pf-dept">Okul / bölüm</label><input class="input" id="pf-dept" name="dept" value="${esc(m.dept || '')}" maxlength="60" placeholder="Uludağ Üni. · Bilgisayar Müh."></div>`}${K.isBrand() ? '' : `<div class="field"><label for="pf-phone">Telefon <span class="muted">(isteğe bağlı)</span></label><input class="input" type="tel" id="pf-phone" name="phone" value="${esc(m.phone || '')}" maxlength="20" autocomplete="tel" inputmode="tel" placeholder="05xx xxx xx xx" aria-describedby="pf-phone-hint pf-phone-err"><span class="xs muted" id="pf-phone-hint">${icon('lock', 'ico-sm')} Gizli bilgi: yalnızca Ayarlar › Profil görünürlüğü'nde seçtiğin kişiler görür (şu an: <b>${esc(state.privacy.visibility)}</b>).</span><span class="field-error" id="pf-phone-err" role="alert"></span></div>`}<div class="field"><label for="pf-bio">Kısa biyografi</label><textarea class="textarea" id="pf-bio" name="bio" maxlength="160" style="min-height:90px">${esc(m.bio)}</textarea></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>` }); };
   const noMsg = () => { if (K.canMessage()) return false; toast('Mesajlaşma üyeler için şimdilik kapalı', 'info'); return true; };
   /* ---------- profil belgeleri ---------- */
   const DOC_MAX = 1.5 * 1024 * 1024;   // tarayıcı depolaması küçük olduğu için; sunucuda daha büyük olabilir
@@ -955,6 +1027,341 @@
 
   /* =============== form gönderimleri =============== */
   const F = {};
+  /* ---------- 4: reklamlar ---------- */
+  const AD_CTAS = ['İncele', 'Menüyü gör', 'Rezervasyon', 'Kirala', 'Randevu al', 'Hemen al', 'Kayıt ol'];
+  const AD_SCENES = ['coffee', 'mountain', 'camp', 'bike', 'music', 'code', 'city', 'sea'];
+  const AD = (id) => (state.ads || []).find((a) => a.id === id);
+  const myAd = (el) => { const a = AD(el.dataset.id); return a && K.isBrand() && a.page === K.BRAND_PAGE ? a : null; };
+  F['ad-save'] = (f) => {
+    if (!K.isBrand()) return;
+    const title = f.title.value.trim(), text = f.text.value.trim(), url = K.safeUrl(f.url.value);
+    const errs = {};
+    if (title.length < 4) errs.title = 'Başlık en az 4 karakter olmalı.';
+    if (text.length < 15) errs.text = 'Metin en az 15 karakter olmalı.';
+    if (!url) errs.url = 'https:// ile başlayan geçerli bir bağlantı yaz.';
+    showFieldErrors(f, errs); if (Object.keys(errs).length) return;
+    state.ads = state.ads || [];
+    state.ads.unshift({ id: uid('ad'), page: K.BRAND_PAGE, title: title.slice(0, 60), text: text.slice(0, 220), cta: AD_CTAS.includes(f.cta.value) ? f.cta.value : 'İncele', url, scene: AD_SCENES.includes(f.scene.value) ? f.scene.value : 'coffee', status: 'draft', ts: Date.now(), views: 0, clicks: 0 });
+    refresh(); toast('Taslak kaydedildi · önizleyip onaya gönderebilirsin');
+  };
+  A['ad-preview'] = (el) => { const a = AD(el.dataset.id); if (!a || !(K.isSite() || (K.isBrand() && a.page === K.BRAND_PAGE))) return; openModal({ title: 'Reklam önizlemesi', body: `<p class="small muted">Ana sayfada gönderilerin arasında böyle görünecek.</p>${window.Views.adCard(a, true)}` }); };
+  A['ad-submit'] = (el) => { const a = myAd(el); if (!a || !['draft', 'rejected'].includes(a.status)) return; a.status = 'review'; a.note = ''; a.ts = Date.now(); notify('request', `<b>${esc(P(a.page).name)}</b> reklamı onaya gönderdi: ${esc(a.title)}`, '#/site?tab=reklam', { site: true }); refresh(); toast('Reklam site yönetiminin onayına gönderildi'); };
+  A['ad-pause'] = (el) => { const a = myAd(el); if (!a || !['live', 'paused'].includes(a.status)) return; a.status = a.status === 'live' ? 'paused' : 'live'; refresh(); toast(a.status === 'live' ? 'Reklam yeniden yayında' : 'Reklam durduruldu'); };
+  A['ad-del'] = (el) => { const a = myAd(el); if (!a || a.status === 'review') return; confirmModal({ title: 'Reklamı sil', text: `<b>${esc(a.title)}</b> reklamı silinsin mi? Bu işlem geri alınamaz.`, ok: 'Sil', danger: true, onOk: () => { state.ads = state.ads.filter((x) => x !== a); refresh(); toast('Reklam silindi'); } }); };
+  A['ad-open'] = (el) => { const a = AD(el.dataset.id); const u = a && a.status === 'live' && K.safeUrl(a.url); if (!u) return; a.clicks = (a.clicks || 0) + 1; save(); window.open(u, '_blank', 'noopener,noreferrer'); };
+  A['ad-decide'] = (el) => {
+    if (!K.isSite()) return;
+    const a = AD(el.dataset.id); if (!a) return;
+    if (el.dataset.ok && a.status === 'review') { a.status = 'live'; a.decided = Date.now(); notify('sponsor', `Reklamın onaylandı ve yayında: <b>${esc(a.title)}</b>`, '#/sponsorlar?tab=reklamlar', { for: ['marka'] }); refresh(); return toast('Reklam onaylandı · akışta yayında'); }
+    openModal({ title: a.status === 'live' ? 'Reklamı yayından kaldır' : 'Reklamı reddet', form: 'ad-reject', formAttrs: `data-id="${esc(a.id)}"`, body: `<p class="small"><b>${esc(a.title)}</b> · ${esc(P(a.page)?.name || '')}</p><div class="field"><label for="adr-note">Gerekçe (sponsora iletilir)</label><textarea class="textarea" id="adr-note" name="note" maxlength="300" required placeholder="Ör. Bağlantı çalışmıyor, metinde abartılı ifade var"></textarea></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-danger">${a.status === 'live' ? 'Yayından kaldır' : 'Reddet'}</button>` });
+  };
+  F['ad-reject'] = (f) => {
+    if (!K.isSite()) return closeModal();
+    const a = AD(f.dataset.id); if (!a) return closeModal();
+    const note = f.note.value.trim(); if (note.length < 5) return toast('Kısa bir gerekçe yaz.', 'info');
+    a.status = 'rejected'; a.note = note.slice(0, 300); a.decided = Date.now();
+    notify('sponsor', `Reklamın onaylanmadı: <b>${esc(a.title)}</b> · ${esc(a.note)}`, '#/sponsorlar?tab=reklamlar', { for: ['marka'] });
+    closeModal(); refresh(); toast('Reklam reddedildi · sponsora bildirildi');
+  };
+  /* ---------- 4: öne çıkarma (promosyon) ---------- */
+  const promoTarget = (kind, id) => {
+    if (kind === 'event') { const e = E(id); return e && K.isAdmin() && K.canSeeResponses(e) && !K.isPast(e) ? { title: e.title, community: e.communities.find((c) => K.MANAGED.includes(c)) } : null; }
+    if (kind === 'listing') { const l = (state.listings || []).find((x) => x.id === id); return l && K.isBrand() && l.page === K.BRAND_PAGE && l.deadline > Date.now() ? { title: l.title, page: l.page } : null; }
+    return null;
+  };
+  A['promo-open'] = (el) => {
+    const kind = el.dataset.kind, id = el.dataset.id, t = promoTarget(kind, id); if (!t) return;
+    if (K.promoOf(kind, id) || K.promoPending(kind, id)) return toast('Bu içerik için zaten öne çıkarma var', 'info');
+    openModal({ title: 'Öne çıkar', form: 'promo-buy', formAttrs: `data-kind="${kind}" data-id="${esc(id)}"`,
+      body: `<p class="small"><b>${esc(t.title)}</b> ${kind === 'event' ? 'Etkinlikler sayfasında en üstte' : 'İlanlar sayfasında en üstte'} “Öne çıkan” rozetiyle gösterilir.</p>
+        <div class="radio-list promo-packs" role="radiogroup" aria-label="Paket">${K.PROMO_PACKS.map((pk, i) => `<label class="radio-item"><input type="radio" name="pack" value="${pk.days}" ${i === 1 ? 'checked' : ''}><span class="grow"><b>${pk.days} gün</b><span class="xs muted" style="display:block">Günlük ₺${(pk.price / pk.days).toFixed(0)}</span></span><b>₺${num(pk.price)}</b></label>`).join('')}</div>
+        <div class="callout">${icon('info')}<span>Talebin site yönetiminin onayına gider; onaylanınca süre başlar. <b>Ödeme</b>, sunucu ve ödeme altyapısı kurulunca alınacak; şu an kart bilgisi istenmez, yalnızca paket kayda geçer.</span></div>`,
+      foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('sparkle', 'ico-sm')}Talep gönder</button>` });
+  };
+  F['promo-buy'] = (f) => {
+    const kind = f.dataset.kind, id = f.dataset.id, t = promoTarget(kind, id); if (!t) return closeModal();
+    const sel = f.querySelector('input[name="pack"]:checked'); const pk = K.PROMO_PACKS.find((x) => String(x.days) === (sel && sel.value)); if (!pk) return toast('Bir paket seç.', 'info');
+    if (K.promoOf(kind, id) || K.promoPending(kind, id)) return closeModal();
+    state.promos = state.promos || [];
+    state.promos.unshift({ id: uid('pr'), kind, target: id, by: state.me, community: t.community || '', page: t.page || '', days: pk.days, price: pk.price, status: 'review', ts: Date.now() });
+    notify('request', `Öne çıkarma talebi: <b>${esc(t.title)}</b> · ${pk.days} gün · ₺${num(pk.price)}`, '#/site?tab=reklam', { site: true });
+    closeModal(); refresh(); toast('Öne çıkarma talebin site yönetimine iletildi');
+  };
+  A['promo-decide'] = (el) => {
+    if (!K.isSite()) return;
+    const x = (state.promos || []).find((y) => y.id === el.dataset.id); if (!x || x.status !== 'review') return;
+    const ok = !!el.dataset.ok;
+    x.status = ok ? 'live' : 'rejected'; x.decided = Date.now(); if (ok) x.until = Date.now() + x.days * 86400000;
+    const title = x.kind === 'event' ? (E(x.target) || {}).title : ((state.listings || []).find((l) => l.id === x.target) || {}).title;
+    notify(x.kind === 'event' ? 'event' : 'sponsor', `Öne çıkarma talebin ${ok ? 'onaylandı' : 'onaylanmadı'}: <b>${esc(title || '')}</b>${ok ? ` · ${x.days} gün` : ''}`, x.kind === 'event' ? '#/etkinlik/' + x.target : '#/ilanlar?tab=benim', x.kind === 'event' ? { community: x.community, for: ['yonetici'] } : { for: ['marka'] });
+    refresh(); toast(ok ? `Öne çıkarma onaylandı · ${x.days} gün yayında` : 'Öne çıkarma reddedildi');
+  };
+  /* ---------- 7: sponsoru puanla (onaylanan destekten sonra lider ya da moderatör) ---------- */
+  const ratablePledge = (el) => { const n = N(el.dataset.need); const p = n && (n.pledges || []).find((x) => x.id === el.dataset.id); return n && p && p.status === 'approved' && K.manages(n.community) ? { n, p } : null; };
+  A['pledge-rate'] = (el) => {
+    const x = ratablePledge(el); if (!x) return; const { n, p } = x;
+    openModal({ title: 'Sponsoru puanla', form: 'pledge-rate', formAttrs: `data-need="${n.id}" data-id="${esc(p.id)}"`,
+      body: `<p class="small"><b>${esc(P(p.page)?.name || 'Sponsor')}</b> · ${esc(n.title)} · ${num(p.approved ?? p.amount)} adet ${esc(p.kind)}</p><div><span class="label" style="display:block;margin-bottom:4px">Puanın</span><div class="star-input">${[5, 4, 3, 2, 1].map((s) => `<input type="radio" id="pr-st${s}" name="stars" value="${s}" ${s === 5 ? 'checked' : ''}><label for="pr-st${s}" title="${s} yıldız">${icon('star')}<span class="sr-only">${s} yıldız</span></label>`).join('')}</div></div><div class="field"><label for="pr-text">Yorum <span class="muted">(isteğe bağlı, sponsorun sayfasında görünür)</span></label><textarea class="textarea" id="pr-text" name="text" maxlength="300" placeholder="Teslimat zamanında mıydı, iletişim nasıldı?"></textarea></div>`,
+      foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('star', 'ico-sm')}Puanla</button>` });
+  };
+  F['pledge-rate'] = (f) => {
+    const x = ratablePledge(f); if (!x) return closeModal(); const { n, p } = x;
+    const sel = f.querySelector('input[name="stars"]:checked'); const stars = sel ? Math.round(+sel.value) : 0;
+    if (!(stars >= 1 && stars <= 5)) return toast('Bir puan seç.', 'info');
+    p.rating = { stars, text: f.text.value.trim().slice(0, 300), by: state.me, ts: Date.now() };
+    state.audit.push({ ts: Date.now(), who: state.me, text: `${P(p.page)?.name || 'Sponsor'} ${stars} yıldızla puanlandı (${n.title})` });
+    notify('sponsor', `<b>${esc(C(n.community).name)}</b> desteğini ${stars} yıldızla puanladı: “${esc(n.title)}”`, '#/sayfa/' + p.page + '?tab=hakkinda', { for: ['marka'] });
+    closeModal(); refresh(); toast('Sponsor puanlandı · puan sponsorun sayfasında görünür');
+  };
+  /* ---------- 9: sertifika PDF (tuvale çizilir, JPEG olarak tek sayfalık PDF'e gömülür; dış kütüphane yok) ---------- */
+  function jpegPdf(dataUrl, w, h, title) {
+    const bin = atob(dataUrl.split(',')[1]); const img = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) img[i] = bin.charCodeAt(i);
+    const enc = new TextEncoder(); const parts = []; const offs = []; let len = 0;
+    const push = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+    const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n${body}\nendobj\n`); };
+    const W = 842, H = 595;   // A4 yatay (pt)
+    const safeT = String(title).replace(/[^\x20-\x7e]/g, '').replace(/[()\\]/g, '').slice(0, 80) || 'Sertifika';
+    push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+    obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+    offs[4] = len; push(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`); push(img); push('\nendstream\nendobj\n');
+    const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    obj(5, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+    obj(6, `<< /Title (${safeT}) /Producer (Baglanti) >>`);
+    const xref = len;
+    push(`xref\n0 7\n0000000000 65535 f \n${[1, 2, 3, 4, 5, 6].map((n) => String(offs[n]).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n${xref}\n%%EOF`);
+    const out = new Uint8Array(len); let o = 0; parts.forEach((b) => { out.set(b, o); o += b.length; }); return out;
+  }
+  A['cert-pdf'] = async (el) => {
+    const u = U(el.dataset.user); if (!u) return;
+    const c = K.certsOf(u.id).find((x) => x.id === el.dataset.id); if (!c) return toast('Sertifika bulunamadı', 'info');
+    try { await document.fonts.ready; } catch (e) { /* yazı tipi beklenemezse varsayılanla devam */ }
+    const W = 1754, H = 1240; const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+    const F1 = '"Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif';
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+    const grd = g.createLinearGradient(0, 0, W, 0); grd.addColorStop(0, '#0E1A4A'); grd.addColorStop(1, '#5A2FC2');
+    g.fillStyle = grd; g.fillRect(0, 0, W, 26); g.fillRect(0, H - 26, W, 26);
+    g.strokeStyle = '#d9def0'; g.lineWidth = 3; g.strokeRect(70, 80, W - 140, H - 160);
+    g.textAlign = 'center'; g.fillStyle = '#5A2FC2'; g.font = `700 34px ${F1}`; g.fillText('USTAWORLD · ETKİNLİK PORTALI', W / 2, 190);
+    g.fillStyle = '#14161c'; g.font = `800 92px ${F1}`; g.fillText(c.kind === 'training' ? 'Eğitim Sertifikası' : 'Katılım Sertifikası', W / 2, 330);
+    g.fillStyle = '#5b6070'; g.font = `500 34px ${F1}`; g.fillText('Bu belge,', W / 2, 430);
+    g.fillStyle = '#14161c'; g.font = `800 76px ${F1}`; g.fillText(u.name, W / 2, 540);
+    g.fillStyle = '#5A2FC2'; g.fillRect(W / 2 - 220, 572, 440, 4);
+    g.fillStyle = '#5b6070'; g.font = `500 34px ${F1}`;
+    const line2 = c.kind === 'training' ? `“${c.title}” eğitimini${c.hours ? ` (${c.hours} saat)` : ''} başarıyla tamamladığını` : `“${c.title}” etkinliğine katıldığını`;
+    const fit = (txt, size, weight, y, color) => { let s = size; do { g.font = `${weight} ${s}px ${F1}`; s -= 2; } while (g.measureText(txt).width > W - 300 && s > 18); g.fillStyle = color; g.fillText(txt, W / 2, y); };
+    fit(line2, 40, 600, 660, '#14161c');
+    g.fillStyle = '#5b6070'; g.font = `500 34px ${F1}`; g.fillText('belgeler.', W / 2, 720);
+    fit(`${c.kind === 'training' ? 'Eğitmen' : 'Düzenleyen'}: ${c.by || '—'}`, 32, 600, 820, '#14161c');
+    g.font = `500 30px ${F1}`; g.fillStyle = '#5b6070'; g.fillText(new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' }).format(c.ts), W / 2, 870);
+    g.textAlign = 'left'; g.font = `600 26px ${F1}`; g.fillStyle = '#8c909e'; g.fillText(`Doğrulama kodu: ${K.certCode(u.id, c.id)}`, 120, H - 130);
+    g.textAlign = 'right'; g.fillText('Bu sertifika Ustaworld platformu üzerinden düzenlenmiştir.', W - 120, H - 130);
+    g.beginPath(); g.arc(W - 250, 930, 78, 0, Math.PI * 2); g.fillStyle = grd; g.fill(); g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = `800 30px ${F1}`; g.fillText('ONAYLI', W - 250, 942);
+    const pdf = jpegPdf(cv.toDataURL('image/jpeg', 0.92), W, H, `${c.title} - ${u.name}`);
+    const slug = (x) => K.lower(x).replace(/[^a-z0-9ğüşıöç]+/g, '-').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ı/g, 'i').replace(/ö/g, 'o').replace(/ç/g, 'c').replace(/^-|-$/g, '').slice(0, 40);
+    if (downloadFile(`sertifika-${slug(c.title)}.pdf`, pdf, 'application/pdf')) toast('Sertifika PDF olarak indirildi');
+  };
+  /* ---------- 10: projeler ---------- */
+  const PJ = (id) => (state.projects || []).find((x) => x.id === id);
+  const projConv = (x, create) => { let c = state.conversations.find((y) => y.id === x.conv); if (!c && create) { c = { id: x.conv, kind: 'group', project: x.id, title: x.title, subtitle: 'Proje grubu', online: false, unread: 0, messages: [] }; state.conversations.unshift(c); } return c; };
+  A['project-new'] = () => {
+    const comms = Object.values(state.communities).filter((c) => c.joined || K.MANAGED.includes(c.id));
+    openModal({ title: 'Proje oluştur', form: 'project-new', body: `<p class="small muted">Proje oluşturunca otomatik bir proje grubu (sohbet) açılır ve sen proje lideri olursun. Katılmak isteyenleri sen onaylarsın.</p><div class="form-grid"><div class="field full"><label for="pj-title">Proje adı *</label><input class="input" id="pj-title" name="title" maxlength="70" required></div><div class="field full"><label for="pj-desc">Açıklama *</label><textarea class="textarea" id="pj-desc" name="desc" maxlength="500" required placeholder="Ne yapıyorsunuz, kimleri arıyorsunuz?"></textarea></div><div class="field full"><label for="pj-comm">Topluluk <span class="muted">(isteğe bağlı)</span></label><select class="select" id="pj-comm" name="comm"><option value="">Bağımsız proje</option>${comms.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('plus', 'ico-sm')}Oluştur</button>` });
+  };
+  F['project-new'] = (f) => {
+    const title = f.title.value.trim().replace(/\s+/g, ' '), desc = f.desc.value.trim();
+    if (title.length < 4) return toast('Proje adı en az 4 karakter olmalı.', 'info');
+    if (desc.length < 15) return toast('Açıklamayı biraz daha ayrıntılı yaz (en az 15 karakter).', 'info');
+    const x = { id: uid('pj'), title: title.slice(0, 70), desc: desc.slice(0, 500), owner: state.me, community: f.comm.value && C(f.comm.value) ? f.comm.value : '', members: [state.me], requests: [], ts: Date.now() };
+    x.conv = 'c-' + x.id;
+    state.projects = state.projects || []; state.projects.unshift(x);
+    const c = projConv(x, true); c.messages.push({ from: 'me', text: `“${x.title}” proje grubu oluşturuldu. Proje lideri: ${me().name}.`, ts: Date.now() });
+    closeModal(); save(); location.hash = '#/proje/' + x.id; toast('Proje ve proje grubu oluşturuldu · proje liderisin');
+  };
+  A['project-join'] = (el) => {
+    const x = PJ(el.dataset.id); if (!x || x.members.includes(state.me)) return;
+    x.requests = x.requests || [];
+    if (x.requests.includes(state.me)) { x.requests = x.requests.filter((id) => id !== state.me); refresh(); return toast('Katılma isteğin geri çekildi'); }
+    x.requests.push(state.me); refresh(); toast(`Katılma isteğin ${U(x.owner)?.name || 'proje liderine'} iletildi`);
+  };
+  A['project-chat'] = (el) => { const x = PJ(el.dataset.id); if (!x || !x.members.includes(state.me)) return; projConv(x, true); save(); };
+  A['project-req'] = (el) => {
+    const x = PJ(el.dataset.id); if (!x || x.owner !== state.me) return;
+    const u = U(el.dataset.user); if (!u || !(x.requests || []).includes(u.id)) return;
+    x.requests = x.requests.filter((id) => id !== u.id);
+    if (el.dataset.ok) { x.members.push(u.id); const c = projConv(x, true); c.messages.push({ from: 'me', text: `${u.name} proje grubuna katıldı. Hoş geldin!`, ts: Date.now() }); }
+    refresh(); toast(el.dataset.ok ? `${u.name} projeye eklendi · proje grubunda` : 'İstek reddedildi');
+  };
+  A['project-kick'] = (el) => {
+    const x = PJ(el.dataset.id); const u = U(el.dataset.user); if (!x || !u || x.owner !== state.me || u.id === x.owner) return;
+    confirmModal({ title: 'Projeden çıkar', text: `<b>${esc(u.name)}</b> projeden ve proje grubundan çıkarılsın mı?`, ok: 'Çıkar', danger: true, onOk: () => { x.members = x.members.filter((id) => id !== u.id); const c = projConv(x); if (c) c.messages.push({ from: 'me', text: `${u.name} projeden çıkarıldı.`, ts: Date.now() }); refresh(); toast('Üye projeden çıkarıldı'); } });
+  };
+  A['project-leave'] = (el) => {
+    const x = PJ(el.dataset.id); if (!x || x.owner === state.me || !x.members.includes(state.me)) return;
+    confirmModal({ title: 'Projeden ayrıl', text: `<b>${esc(x.title)}</b> projesinden ve proje grubundan ayrılmak istiyor musun?`, ok: 'Ayrıl', danger: true, onOk: () => { x.members = x.members.filter((id) => id !== state.me); state.conversations = state.conversations.filter((c) => c.id !== x.conv); refresh(); toast('Projeden ayrıldın'); } });
+  };
+  A['project-del'] = (el) => {
+    const x = PJ(el.dataset.id); if (!x || x.owner !== state.me) return;
+    confirmModal({ title: 'Projeyi kapat', text: `<b>${esc(x.title)}</b> projesi ve proje grubu sohbeti kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`, ok: 'Projeyi kapat', danger: true, onOk: () => { state.projects = state.projects.filter((y) => y !== x); state.conversations = state.conversations.filter((c) => c.id !== x.conv); save(); location.hash = '#/projeler'; toast('Proje kapatıldı'); } });
+  };
+  /* ---------- 11: eğitimler ---------- */
+  const TRN = (id) => (state.trainings || []).find((t) => t.id === id);
+  A['training-new'] = () => {
+    if (!K.canCreateTraining()) return;
+    const ac = K.myAcademic();
+    const comms = K.isAdmin() ? K.MANAGED.map(C).filter(Boolean) : ac ? ac.communities.map(C).filter(Boolean) : Object.values(state.communities);
+    if (!comms.length) return toast('Eğitim açabileceğin bir topluluk yok', 'info');
+    const insOpts = K.isAcademic() && ac ? `<option value="academic:${esc(ac.id)}">${esc(ac.title + ' ' + ac.name)} (sen)</option>` : K.isBrand() ? `<option value="page:${K.BRAND_PAGE}">${esc(P(K.BRAND_PAGE).name)} (sayfan)</option>` : `<optgroup label="Hocalar">${(state.academics || []).map((a) => `<option value="academic:${esc(a.id)}">${esc(a.title + ' ' + a.name)}</option>`).join('')}</optgroup><optgroup label="Şirketler">${Object.values(state.pages).map((pg) => `<option value="page:${pg.id}">${esc(pg.name)}</option>`).join('')}</optgroup>`;
+    openModal({ title: 'Eğitim aç', form: 'training-new', body: `<p class="small muted">${K.isAdmin() ? 'Eğitmeni seç; eğitim, <b>eğitmen onaylayınca</b> yayınlanır.' : 'Eğitmen sen olduğun için eğitim onayınla hemen yayınlanır.'}</p><div class="form-grid">
+      <div class="field full"><label for="tr-title">Eğitim adı *</label><input class="input" id="tr-title" name="title" maxlength="80" required></div>
+      <div class="field full"><label for="tr-desc">Açıklama *</label><textarea class="textarea" id="tr-desc" name="desc" maxlength="400" required></textarea></div>
+      <div class="field"><label for="tr-ins">Eğitmen *</label><select class="select" id="tr-ins" name="ins">${insOpts}</select></div>
+      <div class="field"><label for="tr-comm">Topluluk *</label><select class="select" id="tr-comm" name="comm">${comms.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="tr-date">Tarih *</label><input class="input" type="date" id="tr-date" name="date" required></div>
+      <div class="field"><label for="tr-time">Saat</label><input class="input" type="time" id="tr-time" name="time" value="18:00"></div>
+      <div class="field"><label for="tr-hours">Süre (saat)</label><input class="input" type="number" id="tr-hours" name="hours" min="1" max="40" value="2" inputmode="numeric"></div>
+      <div class="field"><label for="tr-seats">Kontenjan</label><input class="input" type="number" id="tr-seats" name="seats" min="1" max="1000" value="30" inputmode="numeric"></div></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('school', 'ico-sm')}Eğitimi aç</button>` });
+  };
+  F['training-new'] = (f) => {
+    if (!K.canCreateTraining()) return closeModal();
+    const title = f.title.value.trim(), desc = f.desc.value.trim();
+    const [ik, iid] = String(f.ins.value).split(':');
+    const instructor = { kind: ik === 'page' ? 'page' : 'academic', id: iid };
+    const insOk = instructor.kind === 'page' ? !!state.pages[iid] : (state.academics || []).some((a) => a.id === iid);
+    if (!insOk) return toast('Geçerli bir eğitmen seç.', 'info');
+    if (K.isAcademic() && !(instructor.kind === 'academic' && (K.myAcademic() || {}).id === iid)) return toast('Akademisyen yalnızca kendi eğitimini açabilir.', 'info');
+    if (K.isBrand() && !(instructor.kind === 'page' && iid === K.BRAND_PAGE)) return toast('Sponsor yalnızca kendi sayfası adına eğitim açabilir.', 'info');
+    if (!C(f.comm.value) || (K.isAdmin() && !K.MANAGED.includes(f.comm.value))) return toast('Geçerli bir topluluk seç.', 'info');
+    if (title.length < 4) return toast('Eğitim adı en az 4 karakter olmalı.', 'info');
+    if (desc.length < 15) return toast('Açıklama en az 15 karakter olmalı.', 'info');
+    const [y, mo, d] = String(f.date.value).split('-').map(Number); const [h, mi] = String(f.time.value || '18:00').split(':').map(Number);
+    const start = y ? new Date(y, mo - 1, d, h || 0, mi || 0).getTime() : NaN;
+    if (!(start > Date.now() && start < Date.now() + 366 * 86400000)) return toast('Bugünden sonra, en fazla bir yıl içinde bir tarih seç.', 'info');
+    const t = { id: uid('tr'), title: title.slice(0, 80), desc: desc.slice(0, 400), community: f.comm.value, instructor, start, hours: Math.min(40, Math.max(1, Math.round(+f.hours.value || 2))), seats: Math.min(1000, Math.max(1, Math.round(+f.seats.value || 30))), status: 'pending', createdBy: state.me, enrolled: [], ts: Date.now() };
+    if (K.isInstructor(t)) { t.status = 'published'; t.decided = Date.now(); }
+    else notify('event', `<b>${esc(C(t.community).name)}</b> seni eğitmen olarak gösterdi: “${esc(t.title)}”. Onaylarsan yayınlanır.`, '#/egitimler?tab=onay', { for: [instructor.kind === 'page' ? 'marka' : 'akademisyen'] });
+    state.trainings = state.trainings || []; state.trainings.unshift(t);
+    closeModal(); location.hash = '#/egitimler?tab=' + (t.status === 'published' ? 'yayinda' : 'acilan'); refresh();
+    toast(t.status === 'published' ? 'Eğitim yayınlandı' : 'Eğitim oluşturuldu · eğitmenin onayına gönderildi');
+  };
+  A['training-decide'] = (el) => {
+    const t = TRN(el.dataset.id); if (!t || t.status !== 'pending' || !K.isInstructor(t)) return;
+    const ok = !!el.dataset.ok;
+    const go = () => { t.status = ok ? 'published' : 'declined'; t.decided = Date.now(); notify('event', `“${esc(t.title)}” eğitimi eğitmen tarafından ${ok ? 'onaylandı ve yayınlandı' : 'reddedildi'}`, '#/egitimler?tab=acilan', { community: t.community, for: ['yonetici'] }); refresh(); toast(ok ? 'Eğitim yayınlandı · kayıtlar açıldı' : 'Eğitim reddedildi'); };
+    if (ok) go(); else confirmModal({ title: 'Eğitimi reddet', text: `<b>${esc(t.title)}</b> eğitimini vermeyi reddetmek istiyor musun? Eğitim yayınlanmaz.`, ok: 'Reddet', danger: true, onOk: go });
+  };
+  A['training-enroll'] = (el) => {
+    const t = TRN(el.dataset.id); if (!t || t.status !== 'published' || t.start < Date.now()) return;
+    t.enrolled = t.enrolled || [];
+    if (t.enrolled.includes(state.me)) { t.enrolled = t.enrolled.filter((id) => id !== state.me); refresh(); return toast('Eğitim kaydın iptal edildi'); }
+    if (t.enrolled.length >= (+t.seats || Infinity)) return toast('Kontenjan dolu', 'info');
+    t.enrolled.push(state.me); refresh(); toast('Eğitime kayıt oldun · tamamlayınca sertifikan profilinde oluşur');
+  };
+  /* ---------- 12: e-dergi ---------- */
+  A['mag-new'] = () => {
+    if (!K.isAdmin()) return;
+    const now = Date.now();
+    const evs = state.events.filter((e) => e.start < now && e.communities.some((c) => K.MANAGED.includes(c))).sort((a, b) => b.start - a.start);
+    if (!evs.length) return toast('Dergiye eklenecek geçmiş etkinlik yok', 'info');
+    openModal({ title: 'Yeni e-dergi sayısı', form: 'mag-new', body: `<p class="small muted">Seçtiğin geçmiş etkinliklerin açıklaması, puanları, katılımcı yorumları ve sosyal medya paylaşımları dergi sayfasına otomatik eklenir.</p><div class="form-grid">
+      <div class="field"><label for="mg-comm">Topluluk</label><select class="select" id="mg-comm" name="comm">${K.MANAGED.map((id) => `<option value="${id}">${esc(C(id).name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="mg-issue">Sayı</label><input class="input" id="mg-issue" name="issue" maxlength="30" value="Sayı ${((state.magazines || []).length + 1)}"></div>
+      <div class="field full"><label for="mg-title">Başlık *</label><input class="input" id="mg-title" name="title" maxlength="70" required placeholder="Ör. Kış Bülteni"></div>
+      <div class="field full"><label for="mg-intro">Giriş yazısı *</label><textarea class="textarea" id="mg-intro" name="intro" maxlength="800" required></textarea></div>
+      <fieldset class="field full" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Etkinlikler (seçtiğin toplulukla ilgili olanlar)</legend><div class="stack" style="gap:6px">${evs.map((e) => `<label class="radio-item"><input type="checkbox" name="ev" value="${e.id}"><span class="grow">${esc(e.title)} <span class="xs muted">· ${e.communities.map((c) => esc(C(c)?.name || '')).join(' + ')} · ${K.fmt.short(e.start)}</span></span></label>`).join('')}</div></fieldset></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('file', 'ico-sm')}Yayınla</button>` });
+  };
+  F['mag-new'] = (f) => {
+    if (!K.isAdmin()) return closeModal();
+    const comm = K.MANAGED.includes(f.comm.value) ? f.comm.value : '';
+    const evs = $$('input[name="ev"]:checked', f).map((x) => x.value).filter((id) => { const e = E(id); return e && e.start < Date.now() && e.communities.includes(comm); });
+    const title = f.title.value.trim(), intro = f.intro.value.trim();
+    if (!comm) return toast('Topluluk seç.', 'info');
+    if (title.length < 3) return toast('Bir başlık yaz.', 'info');
+    if (intro.length < 20) return toast('Giriş yazısı en az 20 karakter olmalı.', 'info');
+    if (!evs.length) return toast('Seçtiğin toplulukla ilgili en az bir geçmiş etkinlik seç.', 'info');
+    const m = { id: uid('mg'), community: comm, title: title.slice(0, 70), issue: (f.issue.value.trim() || 'Yeni sayı').slice(0, 30), intro: intro.slice(0, 800), events: evs, by: state.me, ts: Date.now() };
+    state.magazines = state.magazines || []; state.magazines.unshift(m);
+    state.audit.push({ ts: Date.now(), who: state.me, text: `E-dergi yayınlandı: ${m.title} (${C(comm).name})` });
+    closeModal(); save(); location.hash = '#/edergi/' + m.id; toast('E-dergi sayısı yayınlandı');
+  };
+  A['mag-print'] = () => window.print();
+  /* ---------- 12: kurumsal sayfalar (site yönetimi düzenler) ---------- */
+  F['site-pages'] = (f) => {
+    if (!K.isSite()) return;
+    const sp = state.sitePages = state.sitePages || {};
+    sp.about = f.about.value.trim().slice(0, 1500); sp.vision = f.vision.value.trim().slice(0, 1000);
+    sp.values = f.values.value.split('\n').map((x) => x.trim().slice(0, 120)).filter(Boolean).slice(0, 10);
+    const dom = f.domain.value.trim().toLowerCase();
+    sp.domain = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(dom) ? dom.slice(0, 60) : '';
+    refresh(); toast('Kurumsal sayfalar güncellendi');
+  };
+  F['team-add'] = (f) => {
+    if (!K.isSite()) return;
+    const name = f.name.value.trim(), role = f.role.value.trim();
+    if (name.length < 3 || role.length < 2) return toast('Ad ve görev gerekli.', 'info');
+    const sp = state.sitePages = state.sitePages || {}; sp.team = sp.team || [];
+    if (sp.team.length >= 30) return toast('En fazla 30 ekip üyesi eklenebilir', 'info');
+    sp.team.push({ name: name.slice(0, 60), role: role.slice(0, 60), bio: f.bio.value.trim().slice(0, 140) });
+    refresh(); toast('Ekip üyesi eklendi');
+  };
+  A['team-del'] = (el) => { if (!K.isSite()) return; const sp = state.sitePages || {}; const i = +el.dataset.i; if (!sp.team || !sp.team[i]) return; confirmModal({ title: 'Ekip üyesini kaldır', text: `<b>${esc(sp.team[i].name)}</b> Takımımız sayfasından kaldırılsın mı?`, ok: 'Kaldır', danger: true, onOk: () => { sp.team.splice(i, 1); refresh(); toast('Kaldırıldı'); } }); };
+  // Etkinlik sosyal medya linkleri: düzenleyen topluluğun moderatör/yöneticisi ekler ve kaldırır
+  F['social-add'] = (f) => {
+    const e = E(f.dataset.id); if (!e || !K.canSeeResponses(e)) return toast('Linkleri yalnızca etkinliği düzenleyen topluluğun yetkilileri ekleyebilir', 'info');
+    const raw = f.url.value.trim();
+    const ok = K.socialOf(raw);
+    showFieldErrors(f, {});
+    if (!raw) return showFieldErrors(f, { url: 'Paylaşımın linkini yapıştır.' });
+    if (!ok) return showFieldErrors(f, { url: 'https:// ile başlayan bir Instagram, X, TikTok, YouTube, LinkedIn, Facebook ya da Threads paylaşım linki olmalı.' });
+    e.social = (e.social || []).filter((s) => K.socialOf(s.url));
+    if (e.social.length >= K.SOCIAL_MAX) return toast(`En fazla ${K.SOCIAL_MAX} link eklenebilir`, 'info');
+    if (e.social.some((s) => s.url === ok.url)) return showFieldErrors(f, { url: 'Bu link zaten ekli.' });
+    e.social.push({ id: uid('sm'), net: ok.net, url: ok.url, by: state.me, ts: Date.now() });
+    state.audit.push({ ts: Date.now(), who: state.me, text: `“${e.title}” etkinliğine ${K.SOCIALS[ok.net].label} paylaşım linki eklendi` });
+    refresh(); toast(`${K.SOCIALS[ok.net].label} linki eklendi · etkinlik kartında görünüyor`);
+  };
+  A['social-del'] = (el) => {
+    const e = E(el.dataset.e); if (!e || !K.canSeeResponses(e)) return;
+    const s = (e.social || []).find((x) => x.id === el.dataset.id); if (!s) return;
+    const label = (K.SOCIALS[s.net] || { label: 'Sosyal medya' }).label;
+    confirmModal({ title: 'Linki kaldır', text: `<b>${esc(label)}</b> paylaşım linki etkinlik kartından kaldırılsın mı? Sosyal medyadaki gönderi etkilenmez.`, ok: 'Kaldır', danger: true, onOk: () => {
+      e.social = e.social.filter((x) => x.id !== s.id);
+      state.audit.push({ ts: Date.now(), who: state.me, text: `“${e.title}” etkinliğinden ${label} paylaşım linki kaldırıldı` });
+      refresh(); toast('Link kaldırıldı');
+    } });
+  };
+  // Akademisyen: lideri öğrenci numarasıyla ata · Site yöneticisi: akademisyen ekle
+  F['lead-assign'] = (f) => {
+    const a = K.myAcademic(); const c = C(f.dataset.id);
+    if (!a || !c || !K.advises(c.id)) return toast('Yalnızca danışmanı olduğun topluluğun liderini atayabilirsin', 'info');
+    const no = f.no.value.trim();
+    if (!/^[0-9A-Za-z]{4,15}$/.test(no)) return toast('Geçerli bir öğrenci numarası yaz (4–15 harf ya da rakam).', 'info');
+    const u = Object.values(state.users).find((x) => x.studentNo && String(x.studentNo).toLowerCase() === no.toLowerCase());
+    if (!u) return toast('Bu öğrenci numarasıyla kayıtlı üye bulunamadı', 'info');
+    if (c.admins.includes(u.id)) return toast(`${u.name} zaten ${c.name} lideri`, 'info');
+    const old = c.admins.map(U).filter(Boolean);
+    confirmModal({ title: 'Lider ata', text: `<b>${esc(u.name)}</b> (öğr. no ${esc(u.studentNo)}${u.dept ? ' · ' + esc(u.dept) : ''}) <b>${esc(c.name)}</b> lideri olsun mu?${old.length ? ` Mevcut lider <b>${esc(old.map((x) => x.name).join(', '))}</b> moderatör olarak kalır.` : ''} Lider üyelik onaylarını, etkinlikleri ve moderatörleri yönetir.`, ok: 'Lider yap', onOk: () => {
+      c.admins = [u.id];
+      c.moderators = [u.id, ...c.moderators.filter((x) => x !== u.id)];
+      state.audit.push({ ts: Date.now(), who: state.me, by: acadBy(a), text: `${u.name} ${c.name} lideri olarak atandı` });
+      notify('community', `<b>${esc(a.title)} ${esc(a.name)}</b>, <b>${esc(u.name)}</b> kişisini <b>${esc(c.name)}</b> lideri olarak atadı`, '#/topluluk/' + c.id + '?tab=hakkinda', { community: c.id, for: ['yonetici', 'moderator', 'akademisyen'] });
+      refresh(); toast(`${u.name} artık ${c.name} lideri`);
+    } });
+  };
+  F['acad-add'] = (f) => {
+    if (!K.isSite()) return;
+    const name = f.name.value.trim(), email = f.email.value.trim(), dept = f.dept.value.trim();
+    const title = ACAD_TITLES.includes(f.title.value) ? f.title.value : ACAD_TITLES[0];
+    if (name.length < 3) return toast('Akademisyenin adını ve soyadını yaz.', 'info');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return toast('Geçerli bir e-posta adresi yaz.', 'info');
+    state.academics = state.academics || [];
+    if (state.academics.some((x) => x.email.toLowerCase() === email.toLowerCase())) return toast('Bu e-postayla kayıtlı bir akademisyen zaten var.', 'info');
+    const comms = $$('input[name="comms"]:checked', f).map((x) => x.value).filter((id) => C(id));
+    state.academics.push({ id: uid('ak'), title, name: name.slice(0, 60), email: email.slice(0, 120), dept: dept.slice(0, 80), communities: comms, ts: Date.now() });
+    state.audit.push({ ts: Date.now(), who: state.me, by: siteBy(), text: `${title} ${name} akademisyen olarak eklendi` });
+    refresh(); toast(`${title} ${name} sisteme eklendi`);
+  };
   F['admin-login'] = async (f) => {
     const box = $('#ad-alert'); const btn = f.querySelector('.btn-primary');
     if (btn) btn.disabled = true;
@@ -1030,11 +1437,20 @@
   };
   F['doc-upload'] = docUpload;
   F.report = (f) => {
-    const reason = f.reason.value;
+    const sel = f.querySelector('input[name="reason"]:checked');
+    const REASONS = ['Spam veya yanıltıcı', 'Taciz / nefret söylemi', 'Sahte hesap', 'Telif ihlali', 'Kişisel veri paylaşımı', 'Diğer'];
+    const reason = sel && REASONS.includes(sel.value) ? sel.value : 'Diğer';
     const pr = /Taciz/.test(reason) ? 'Yüksek' : /Spam|Sahte|Kişisel/.test(reason) ? 'Orta' : 'Düşük';
     const p = f.dataset.kind === 'Gönderi' ? post(f.dataset.id) : null;
-    state.reports.unshift({ id: uid('r'), target: `${f.dataset.kind}${p && p.community ? ' · ' + C(p.community).name : ''}`, preview: p ? `“${(p.text || '').slice(0, 60)}…”` : (f.note.value.trim() || `${f.dataset.kind} bildirimi`), reason, reporter: state.me, priority: pr, risk: reason.split(' ')[0], community: p?.community || 'doga', ts: Date.now(), status: 'Bekliyor' });
-    closeModal(); save(); renderShell(parseHash()); toast('Bildirimin alındı. İnceleme sonucunu sana ileteceğiz.');
+    const target = f.dataset.user && U(f.dataset.user) ? U(f.dataset.user) : null;
+    const note = f.note.value.trim().slice(0, 500);
+    if (target && note.length < 10) return toast('Ne olduğunu kısaca anlat (en az 10 karakter).', 'info');
+    const community = p && p.community ? p.community : (f.comm && C(f.comm.value) ? f.comm.value : '');
+    const r = { id: uid('r'), target: target ? `Üye · ${target.name}` : `${f.dataset.kind}${p && p.community ? ' · ' + C(p.community).name : ''}`, preview: p ? `“${(p.text || '').slice(0, 60)}…”${note ? ' · ' + note : ''}` : (note || `${f.dataset.kind} bildirimi`), reason, reporter: state.me, priority: pr, risk: reason.split(' ')[0], community, user: target ? target.id : '', shot: K.safePhoto(reportShot) ? reportShot : '', ts: Date.now(), status: 'Bekliyor' };
+    state.reports.unshift(r); reportShot = '';
+    if (community) notify('community', `Yeni şikâyet: <b>${esc(r.target)}</b> · ${esc(reason)}${r.shot ? ' · ekran görüntüsü var' : ''}`, '#/yonetim?tab=moderasyon', { community, for: ['yonetici', 'moderator'] });
+    notify('request', `Yeni şikâyet (site yönetimi): <b>${esc(r.target)}</b> · ${esc(reason)}`, '#/site?tab=sikayet', { site: true });
+    closeModal(); save(); renderShell(parseHash()); toast(community ? `Şikâyetin ${C(community).name} liderine ve site yönetimine iletildi` : 'Şikâyetin site yönetimine iletildi');
   };
   F.support = (f) => {
     const n = N(f.dataset.id); if (!n || !K.isBrand()) return closeModal();
@@ -1074,11 +1490,10 @@
   // Geri bildirim: moderatör ve topluluk yöneticisi → site yönetimi; site yönetimi yanıtlar
   const FB_CATS = ['Öneri', 'Hata bildirimi', 'Şikâyet', 'Diğer'];
   F['feedback-send'] = (f) => {
-    if (!K.isManager()) return toast('Geri bildirim yalnızca moderatör ve topluluk yöneticilerine açık', 'info');
     const subject = f.subject.value.trim(), text = f.text.value.trim();
     if (subject.length < 3) return toast('Kısa bir başlık yaz.', 'info');
     if (text.length < 10) return toast('Mesajını biraz daha açık yaz (en az 10 karakter).', 'info');
-    const comm = K.MANAGED.includes(f.comm.value) ? f.comm.value : '';
+    const comm = f.comm.value && C(f.comm.value) ? f.comm.value : '';
     const fb = { id: uid('fb'), from: state.me, role: state.role, community: comm, category: FB_CATS.includes(f.cat.value) ? f.cat.value : 'Diğer', subject: subject.slice(0, 80), text: text.slice(0, 1500), ts: Date.now(), status: 'open', reply: '', notified: true };
     state.feedback = state.feedback || []; state.feedback.push(fb);
     notify('request', `<b>${esc(me().name)}</b> (${esc(K.ROLES[state.role].short)}) geri bildirim gönderdi: ${esc(fb.subject)}`, '#/site?tab=geri', { site: true });
@@ -1096,8 +1511,25 @@
     notify('request', newReply ? `Site yönetimi geri bildirimine yanıt verdi: <b>${esc(fb.subject)}</b>` : `Geri bildirimin <b>${esc(fb.subject)}</b> · durum: ${label}`, '#/yonetim?tab=geribildirim', { for: ['moderator', 'yonetici'] });
     refresh(); toast(newReply ? 'Yanıt gönderildi' : 'Durum güncellendi');
   };
-  F.profile = (f) => { const m = me(); const dept = f.dept ? f.dept.value.trim() : null; if (dept !== null && dept.length < 3 && state.role === 'uye') return toast('Okulunu ve bölümünü yaz', 'info'); m.name = f.name.value.trim() || m.name; m.city = f.city.value.trim(); m.bio = f.bio.value.trim(); if (dept !== null) m.dept = dept; if (K.mode === 'account') window.Auth.updateProfile({ name: m.name, city: m.city, dept: m.dept }); closeModal(); refresh(); toast('Profil güncellendi'); };
+  // Etkinlik değerlendirme: katılan üye 1-5 yıldız + isteğe bağlı yorum; bir kişi tek değerlendirme (güncellenebilir)
+  F['rate-send'] = (f) => {
+    const e = E(f.dataset.id); if (!e) return;
+    if (!K.canRate(e)) return toast(K.isPast(e) ? 'Yalnızca etkinliğe katılanlar değerlendirebilir' : 'Etkinlik henüz tamamlanmadı', 'info');
+    const picked = f.querySelector('input[name="stars"]:checked');
+    const stars = picked ? +picked.value : 0;
+    if (!(stars >= 1 && stars <= 5)) return toast('Lütfen 1-5 arası bir yıldız seç', 'info');
+    const text = (f.text.value || '').trim().slice(0, 500);
+    e.ratings = e.ratings || [];
+    const prev = e.ratings.find((x) => x.user === state.me);
+    if (prev) { prev.stars = stars; prev.text = text; prev.ts = Date.now(); }
+    else e.ratings.push({ id: uid('rt'), user: state.me, stars, text, ts: Date.now() });
+    save(); refresh(); toast(prev ? 'Değerlendirmen güncellendi' : 'Değerlendirmen kaydedildi · teşekkürler');
+  };
+  F.profile = (f) => { const m = me(); const dept = f.dept ? f.dept.value.trim() : null; if (dept !== null && dept.length < 3 && state.role === 'uye') return toast('Okulunu ve bölümünü yaz', 'info'); const phone = f.phone ? f.phone.value.trim() : null; if (phone && !/^\+?[0-9 ()-]{10,20}$/.test(phone)) return showFieldErrors(f, { phone: 'Telefonu rakamlarla yaz (ör. 0532 123 45 67) ya da boş bırak.' }); if (phone !== null) m.phone = phone; m.name = f.name.value.trim() || m.name; m.city = f.city.value.trim(); m.bio = f.bio.value.trim(); if (dept !== null) m.dept = dept; if (K.mode === 'account') window.Auth.updateProfile({ name: m.name, city: m.city, dept: m.dept, phone: m.phone || '' }); closeModal(); refresh(); toast('Profil güncellendi'); };
   F.password = async (f) => {
+    // Yeni şifre iki kez yazılır; ikisi aynı değilse değişiklik yapılmaz
+    if (f.new.value !== f.new2.value) return showFieldErrors(f, { new2: 'Şifreler eşleşmiyor. Yeni şifreyi iki alana da aynı yaz.' });
+    showFieldErrors(f, {});
     if (K.mode === 'account' && window.Auth.account()) {
       const btn = f.closest('dialog')?.querySelector('.btn-primary'); if (btn) btn.disabled = true;
       const err = await window.Auth.changePassword(f.old.value, f.new.value);
@@ -1147,17 +1579,39 @@
   };
   F.register = (f) => {
     const grad = !!(f.querySelector('input[name="grad"]:checked') || {}).value;
-    const d = { name: f.name.value, username: f.username.value, email: f.email.value, city: f.city.value, role: f.role.value, club: f.role.value === 'uye' ? f.club.value : '', dept: f.dept.value, grad, gradYear: f.gradYear.value, studentNo: f.studentNo.value, note: f.note.value, password: f.password.value, confirm: f.confirm.value, consent: f.consent.checked };
+    // Hesap türü formdan alınmaz: e-posta uzantısından gelir (ogr.uludag.edu.tr → öğrenci, uludag.edu.tr → personel)
+    const edu = window.Auth.eduOf(f.email.value);
+    const role = edu ? edu.role : 'uye';
+    const d = { name: f.name.value, username: f.username.value, email: f.email.value, city: f.city.value, role, club: role === 'uye' ? f.club.value : '', dept: f.dept.value, grad: role === 'uye' && grad, gradYear: f.gradYear.value, studentNo: '', note: f.note.value, password: f.password.value, confirm: f.confirm.value, consent: f.consent.checked };
     const errs = window.Auth.validateRegister(d);
     showFieldErrors(f, errs);
     if (Object.keys(errs).length) return;
-    const doRegister = async () => { busy(f, true); const res = await window.Auth.register(d); if (!res.ok) { busy(f, false); showFieldErrors(f, res.errors); } };
+    const doRegister = async () => {
+      busy(f, true);
+      const res = await window.Auth.startRegister(d);
+      if (!res.ok) { busy(f, false); showFieldErrors(f, res.errors); return; }
+      render(); toast(`Doğrulama kodu ${res.email} adresine gönderildi`);
+    };
     const existing = window.Auth.account();
     if (existing) confirmModal({ title: 'Mevcut hesabın yerine geçsin mi?', text: `Bu tarayıcıda <b>${esc(existing.email)}</b> hesabı kayıtlı. Yeni hesap oluşturursan eski hesap ve tüm verileri silinir.`, ok: 'Yeni hesabı oluştur', danger: true, onOk: doRegister });
     else doRegister();
   };
+  // Kayıt 2. adım: e-posta doğrulama kodu
+  F['verify-code'] = async (f) => {
+    const code = f.code.value.trim();
+    if (!/^\d{6}$/.test(code)) return showFieldErrors(f, { code: 'Kod 6 haneli bir sayı olmalı.' });
+    busy(f, true);
+    const res = await window.Auth.verifyRegister(code);
+    if (res.ok) return;                       // hesap açıldı, sayfa akışa yönlenir
+    busy(f, false);
+    if (res.reset) { render(); return toast(res.error, 'info'); }
+    render();
+    const nf = $('form[data-form="verify-code"]'); if (nf) { showFieldErrors(nf, { code: res.error }); nf.code.focus(); }
+  };
+  A['code-resend'] = () => { const r = window.Auth.resendCode(); if (!r.ok) return toast(r.error, 'info'); render(); toast('Yeni doğrulama kodu gönderildi'); };
+  A['code-cancel'] = () => confirmModal({ title: 'E-postayı değiştir', text: 'Bekleyen kayıt iptal edilir ve formu yeniden doldurursun. Gönderilen kod geçersiz olur.', ok: 'Formu yeniden aç', onOk: () => { window.Auth.cancelRegister(); render(); } });
   F['block-add'] = (f) => { const n = f.name.value.trim(); if (!n) return; state.privacy.blocked.push(n); refresh(); toast('Kullanıcı engellendi'); };
-  F['assign-mod'] = (f) => { const c = C(UI.adminComm); const id = f.user.value; if (!c.moderators.includes(id)) c.moderators.push(id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(id).name} moderatör olarak atandı (${c.name})` }); refresh(); toast(`${U(id).name} moderatör olarak atandı`); };
+  F['assign-mod'] = (f) => { const c = C(UI.adminComm); const id = f.user.value; if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || !U(id)) return toast('Moderatörleri yalnızca topluluk lideri seçer', 'info'); if (!c.moderators.includes(id)) c.moderators.push(id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(id).name} moderatör olarak atandı (${c.name})` }); refresh(); toast(`${U(id).name} moderatör olarak atandı`); };
   F.chat = (f) => {
     if (noMsg()) return;
     const conv = state.conversations.find((c) => c.id === f.dataset.id);
@@ -1229,7 +1683,6 @@
       save(); refresh(); toast('Etiket silindi');
     } });
   };
-  CH['rg-role'] = (el) => { const box = $('#rg-club-box'); if (box) box.hidden = el.value !== 'uye'; };
   CH['cs-ev-cover'] = async (el) => {
     const file = photoFile(el); if (!file || !cs) return;
     try { cs.ev.cover = await cleanImage(file, 1600, true); } catch (e) { return toast('Görsel okunamadı', 'info'); }
@@ -1271,6 +1724,14 @@
   CH['notif-setting'] = (el) => { state.notifSettings[el.dataset.key] = el.checked; save(); toast(el.checked ? 'Bildirim türü açıldı' : 'Bildirim türü sessize alındı'); };
   CH['notif-freq'] = (el) => { state.notifSettings.frequency = el.value; save(); toast(`Bildirim sıklığı: ${el.value}`); };
   CH['notif-quiet'] = (el) => { state.notifSettings.quiet = el.checked; save(); toast(el.checked ? 'Sessiz saatler açık' : 'Sessiz saatler kapalı'); };
+  CH['acad-comm'] = (el) => {
+    if (!K.isSite()) return;
+    const a = (state.academics || []).find((x) => x.id === el.dataset.id); const c = C(el.dataset.comm); if (!a || !c) return;
+    a.communities = a.communities.filter((x) => x !== c.id); if (el.checked) a.communities.push(c.id);
+    state.audit.push({ ts: Date.now(), who: state.me, by: siteBy(), text: `${a.title} ${a.name}: ${c.name} danışmanlığı ${el.checked ? 'verildi' : 'kaldırıldı'}` });
+    refresh(); toast(el.checked ? `${c.name} danışmanlığı verildi` : `${c.name} danışmanlığı kaldırıldı`);
+  };
+  CH['rate-month'] = (el) => { UI.rateMonth = el.value; render({ keepScroll: true }); };
   CH['member-role'] = (el) => {
     if (!K.isAdmin()) return;
     const c = C(UI.adminComm); const id = el.dataset.id; const u = U(id);
@@ -1281,8 +1742,13 @@
     state.audit.push({ ts: Date.now(), who: state.me, text: `${u.name} ${mod ? 'moderatör olarak atandı' : 'moderatörlükten alındı'} (${c.name})` });
     render({ keepScroll: true }); toast(mod ? `${u.name}, ${c.name} moderatörü oldu` : `${u.name} artık üye`);
   };
-  CH['privacy-vis'] = (el) => { state.privacy.visibility = el.value; save(); toast(`Profil görünürlüğü: ${el.value}`); };
+  CH['privacy-vis'] = (el) => { state.privacy.visibility = el.value; save(); toast(`Öğrenci numaran ve telefonun: ${K.VIS_DESC[el.value] || el.value}`); };
   CH['privacy-toggle'] = (el) => { state.privacy[el.dataset.key] = el.checked; refresh(); toast('Ayar kaydedildi'); };
+  CH['report-shot'] = async (el) => {
+    const file = photoFile(el); if (!file) return;
+    try { reportShot = await cleanImage(file, 1280, true); } catch (e) { return toast('Görsel okunamadı', 'info'); }
+    const b = $('#rp-shot-box'); if (b) setHTML(b, `<div class="rp-shot-prev"><img src="${reportShot}" alt="Eklenen ekran görüntüsü"><button type="button" class="btn btn-sm btn-ghost" data-action="report-shot-del">${icon('trash', 'ico-sm')}Kaldır</button></div>`);
+  };
   CH.theme = (el) => { state.theme = el.checked ? 'dark' : 'light'; applyTheme(); save(); };
   /* Yükleme güvenliği: yalnızca izinli türler; fotoğraflar tuvalde yeniden çizilir.
      Böylece EXIF/GPS konumu, kamera bilgisi gibi gizli üst veriler silinir ve boyut küçülür. */
@@ -1387,7 +1853,7 @@
   });
   // Başka sekmede çıkış / hesap silme / şifre değişikliği olursa bu sekme de güncellensin
   window.addEventListener('storage', (e) => {
-    if ([K.KEYS.auth, K.KEYS.session, K.KEYS.active].includes(e.key) && !window.Auth.isAuthed() && !PUBLIC_ROUTES.includes(parseHash().name)) { history.replaceState(null, '', K.mode === 'account' ? '#/giris' : '#/hosgeldin'); location.reload(); }
+    if ([K.KEYS.auth, K.KEYS.session, K.KEYS.active].includes(e.key) && !window.Auth.isAuthed() && !PUBLIC_ROUTES.includes(parseHash().name)) { history.replaceState(null, '', '#/giris'); location.reload(); }
   });
   // popover içindeki bağlantılar menüyü kapatsın
   document.addEventListener('click', (e) => { if (e.target.closest('.popover a')) closePopovers(); });
@@ -1445,10 +1911,17 @@
       const params = new URLSearchParams(); if (box && box.dataset.tab !== 'tumu') params.set('tab', box.dataset.tab); if (t.value) params.set('q', t.value);
       history.replaceState(null, '', '#/kesfet' + (params.toString() ? '?' + params : ''));
     }
-    if (t.closest('[data-form="login"], [data-form="register"]') && t.hasAttribute('aria-invalid')) {
+    if (t.closest('[data-form="login"], [data-form="register"], [data-form="verify-code"]') && t.hasAttribute('aria-invalid')) {
       t.removeAttribute('aria-invalid');
-      const box = document.getElementById(t.getAttribute('aria-describedby')); if (box) box.textContent = '';
+      const box = document.getElementById((t.getAttribute('aria-describedby') || '').split(' ').find((x) => x.endsWith('-err')) || ''); if (box) box.textContent = '';
     }
+    if (t.id === 'rg-email') {
+      // Hesap türü e-posta uzantısından anında gösterilir; personelde kulüp başvurusu kutusu gizlenir
+      const edu = window.Auth.eduOf(t.value), kind = $('#rg-kind'), box = $('#rg-club-box');
+      if (kind) { kind.dataset.kind = edu ? edu.kind : ''; setHTML(kind, edu ? `${icon(edu.kind === 'personel' ? 'school' : 'user', 'ico-sm')}${esc(edu.label)}` : `${icon('info', 'ico-sm')}E-postana göre belirlenir`); }
+      if (box) box.hidden = !!edu && edu.kind === 'personel';
+    }
+    if (t.id === 'vc-code') { const v = t.value.replace(/\D/g, '').slice(0, 6); if (v !== t.value) t.value = v; }
     if (t.id === 'rg-pass') {
       const s = window.Auth.strength(t.value);
       const box = $('#rg-strength');
