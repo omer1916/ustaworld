@@ -1,9 +1,10 @@
-# Ustaworld · Etkinlik Portalı (tıklanabilir prototip)
+# Ustaworld · Topluluk ve Etkinlik Portalı
 
-“Proje ön sunum” dosyasındaki 22 slaytta anlatılan sosyal içerik ve topluluk platformunun çalışan web prototipi.
-Telefonda, tablette ve bilgisayarda çalışır. Kurulum ya da derleme adımı gerektirmez.
+“Proje ön sunum” dosyasındaki 22 slaytta anlatılan sosyal içerik ve topluluk platformunun çalışan web uygulaması.
+Ön yüz saf HTML, CSS ve JavaScript; arka uç ASP.NET (C#) ve MSSQL.
 
-**Canlı demo:** https://omer1916.github.io/ustaworld/
+- **Site (hesap açılabilir, test yayını):** http://ustaworld.com.tr
+- **Yalnızca demo (sunucusuz):** https://omer1916.github.io/ustaworld/
 
 ## Yerelde nasıl açılır?
 
@@ -17,30 +18,41 @@ Telefonda, tablette ve bilgisayarda çalışır. Kurulum ya da derleme adımı g
 İlk açılışta tanıtım sayfası gelir. Platforma iki yoldan girilir:
 
 - **Hesapsız demo:** “Hesapsız dene” ile rol kartlarına inip “Bu rolle dene”yi seçin. Rol, sonradan sağ üstteki profil fotoğrafı menüsünden değiştirilebilir (mobilde de aynı yerde).
-- **Hesapla giriş:** “Kayıt ol” ile hesap açın ya da “Giriş yap” ekranındaki **“Örnek hesapla giriş yap”** düğmesiyle hazır örnek hesaba tek tıkla girin. Örnek hesabın kaynak kodda şifresi yoktur; Ayarlar'dan şifre belirlenirse tek tıkla giriş kapanır.
+- **Hesapla giriş:** “Kayıt ol” ile Bursa Uludağ Üniversitesi e-postasıyla hesap açılır. Sunucu gerektirir; GitHub Pages'te ve yerel statik sunucuda çalışmaz.
 
-Hesap ve demo verileri birbirinden ayrı saklanır. **Ayarlar › Hesabım** bölümünde saklanan kayıt görüntülenebilir, şifre değiştirilebilir ve hesap kalıcı olarak silinebilir.
+Demo verileri örnektir ve yalnızca tarayıcıda durur. Gerçek hesapta örnek kişilerin gönderi, sohbet ve sayıları gösterilmez.
 
-## Hesap sistemi ve güvenlik
+## Sunucu
 
-Arka uç olmadığı için sistem tek hesaplıdır ve tüm veriler yalnızca tarayıcının yerel deposunda (localStorage) tutulur; hiçbir sunucuya gönderilmez.
+| Dosya | Görev |
+|---|---|
+| `server/api/auth.ashx` | kayıt, giriş, oturum, şifre, profil, hesap silme |
+| `server/api/data.ashx` | gönderi, beğeni, üyelik, etkinlik kaydı, onaylar, görevler, fotoğraf yükleme izni |
+| `server/App_Code/Teams.cs` | danışman, lider ve moderatör yetkileri |
+| `server/App_Code/R2.cs` | Cloudflare R2 için imzalı yükleme adresleri |
+| `server/App_Code/Schema.cs` | tabloları ilk istekte oluşturur |
 
-- Şifre düz metin saklanmaz: WebCrypto **PBKDF2-SHA256, 210.000 tur**, 16 baytlık rastgele tuz. Karşılaştırma sabit sürelidir.
-- 5 hatalı denemede giriş kilitlenir; her yeni kilitte süre ikiye katlanır (30 sn → en fazla 15 dk). Hata mesajı hangi alanın yanlış olduğunu söylemez.
-- Oturumlar rastgele bir belirteçle tutulur ve süresi dolar (sekme oturumu 12 saat, “Beni hatırla” 30 gün; varsayılan kapalı). Çıkış ya da şifre değişikliği diğer sekmelerdeki oturumları da kapatır.
+**Kurulum:** `server/` içindeki dosyalar site köküne kopyalanır; `web.config.example`, `web.config` adıyla kaydedilip veritabanı bilgisi, R2 anahtarları ve `Advisors` (danışman akademisyenler) doldurulur. `web.config` depoya eklenmez.
+
+**Henüz tarayıcıda çalışan bölümler:** sponsor ve ilan işlemleri, eğitimler, mesajlaşma, etiketler, şikâyetler, site yöneticisi ekranı, mezun doğrulaması ve profil belgeleri. Bunlar diğer kullanıcılara ulaşmaz.
+
+## Güvenlik
+
+- Şifre sunucuda **PBKDF2-SHA256, 210.000 tur** ve rastgele tuzla özetlenir.
+- 5 hatalı denemede giriş kilitlenir; süre her kilitte ikiye katlanır (30 sn → en fazla 15 dk).
+- Oturum `HttpOnly` çerezdedir; veritabanında yalnızca belirtecin özeti durur.
+- Yetki her istekte sunucuda denetlenir. Yazma istekleri POST ve özel başlık ister (CSRF koruması).
+- E-posta doğrulaması henüz yoktur; öğrenci numarası ve personel e-postası kanıtlanmış sayılmaz.
 - Bağlantıdan (URL) gelen değerler beyaz listeyle sınırlanır, ekrana yazılan tüm içerik kaçışlanır (XSS koruması).
 - DOM'a giren tüm HTML tek bir yardımcıdan (`core.js › setHTML`) geçer: betik çalıştırmayan ayrı bir belgede (`DOMParser`) ayrıştırılıp sayfaya taşınmadan önce temizlenir: `script`/`iframe` gibi etiketler, `on*` öznitelikleri ve `javascript:` adresleri silinir; kodda hiç `innerHTML` kullanılmaz. **Trusted Types** zorunludur; bu yardımcı dışındaki her HTML yazımı tarayıcı tarafından engellenir.
-- İçerik Güvenliği Politikası (CSP) yalnızca sitenin kendi betiklerine izin verir; satır içi betik, `eval`, dış ağ isteği, çerçeve, eklenti ve form gönderimi kapalıdır. `'unsafe-inline'` yalnızca `style=""` özniteliklerine açıktır.
-- Örnek hesabın kaynak kodda şifresi yoktur (her tarayıcıda rastgele, eşleşmeyen bir özetle oluşturulur).
-- Yüklenen fotoğraflar yeniden çizilerek **EXIF/GPS konum bilgisi silinir**; yalnızca izinli görsel türleri kabul edilir.
+- İçerik Güvenliği Politikası (CSP) yalnızca sitenin kendi betiklerine izin verir; satır içi betik, `eval`, çerçeve, eklenti ve form gönderimi kapalıdır; ağ isteği yalnızca siteye ve R2'ye yapılabilir. `'unsafe-inline'` yalnızca `style=""` özniteliklerine açıktır.
+- Gönderi fotoğrafları küçültülmeden yüklenir; JPEG, PNG ve WebP'de **EXIF/GPS bilgisi önce tarayıcıda silinir**.
 
 GitHub Pages özel HTTP başlığı ayarlamaya izin vermez. `frame-ancestors`, `X-Content-Type-Options`, `Permissions-Policy`, HSTS gibi başlıklar `_headers` dosyasında hazırdır; site Netlify veya Cloudflare Pages'e taşınırsa otomatik uygulanır.
 
 ## Arama motoru
 
 `robots.txt`, `sitemap.xml`, canonical bağlantısı, Open Graph / Twitter kartı (`assets/og.png`, 1200×630) ve `WebSite` yapısal verisi (JSON-LD) eklidir. Uygulama `#/` ile başlayan adresler kullandığı için yalnızca ana sayfa dizine eklenir.
-
-> Bu bir istemci tarafı prototiptir. Tarayıcı deposuna erişebilen biri kayıtları değiştirebilir. Gerçek üründe kimlik doğrulama, kilitleme ve oturum yönetimi sunucuda yapılmalı; site HTTPS ve güvenlik başlıklarıyla (CSP, `frame-ancestors`, HSTS) sunulmalıdır.
 
 ## Sunumdaki başlıklar ve sitedeki karşılıkları
 
@@ -81,9 +93,11 @@ assets/og.png           paylaşım önizleme görseli
 assets/css/styles.css   tasarım sistemi (koyu ve açık tema, duyarlı yerleşim)
 assets/js/data.js       örnek veri
 assets/js/core.js       durum, ikonlar, çizimler, yardımcılar
-assets/js/auth.js       hesap, kayıt, giriş ve oturum (göstermelik)
+assets/js/auth.js       hesap, kayıt, giriş ve oturum (sunucuya bağlı)
+assets/js/sync.js       sunucudaki içerik, görev ve onayların eşitlenmesi
 assets/js/views.js      ekranlar
 assets/js/app.js        yönlendirme ve etkileşimler
+server/                 ASP.NET arka ucu
 ```
 
-Not: Bu bir konsept prototiptir. Arka uç yoktur ve tüm kişi, kurum ve içerikler örnektir.
+Not: Demodaki tüm kişi, kurum ve içerikler örnektir.

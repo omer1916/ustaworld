@@ -249,6 +249,16 @@ public static class Accounts
                 throw;
             }
         }
+        // Kayıtta seçilen kulüp: liderin onay listesine bekleyen başvuru olarak düşer
+        if (!grad && club.Length > 0 && Social.Communities.ContainsKey(club))
+        {
+            using (SqlCommand cmd = new SqlCommand("INSERT INTO dbo.Memberships (UserId, Community, Status) VALUES (@id, @c, 'pending')", conn))
+            {
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = club;
+                cmd.ExecuteNonQuery();
+            }
+        }
         StartSession(ctx, conn, id, false);
         return Ok(ById(conn, id));
     }

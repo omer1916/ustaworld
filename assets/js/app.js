@@ -101,6 +101,7 @@
       ${roleSwitch()}
       <hr>
       <a href="#/sss">${icon('info')}Sık sorulan sorular</a>
+      <a href="#/gizlilik">${icon('lock')}Aydınlatma metni</a>
       <button data-action="reset-demo">${icon('refresh')}${K.mode === 'account' ? 'Hesap verilerini sıfırla' : 'Demoyu sıfırla'}</button>
       <hr>
       ${K.mode === 'account' ? `<button data-action="logout">${icon('logout')}Çıkış yap</button>` : `<a href="#/kayit">${icon('userPlus')}Kayıt ol</a><button data-action="logout">${icon('logout')}Demodan çık</button>`}`);
@@ -124,7 +125,7 @@
   }
 
   /* =============== yönlendirme =============== */
-  const PUBLIC_ROUTES = ['hosgeldin', 'giris', 'kayit', 'sss', 'admin', 'hakkimizda'];
+  const PUBLIC_ROUTES = ['hosgeldin', 'giris', 'kayit', 'sss', 'admin', 'hakkimizda', 'gizlilik'];
   function render(opts = {}) {
     const r = parseHash();
     if (!window.Auth.isAuthed() && !PUBLIC_ROUTES.includes(r.name) && !(r.name === 'site' && K.isSite())) { location.replace('#/giris'); return; }
@@ -655,8 +656,13 @@
     if (e.form && req) return toast(req.status === 'pending' ? 'Kaydın onay bekliyor' : req.status === 'rejected' ? 'Bu etkinlik için kaydın onaylanmadı' : 'Kayıt formunu gönderdin; katılımın kayıtlı', 'info');
     if (!e.attending && e.form) return full ? toast('Kontenjan dolu', 'info') : A['form-open'](el);
     if (!e.attending && K.needsApproval(e)) {
-      if (req && req.status === 'pending') { e.responses = e.responses.filter((x) => x !== req); refresh(); return toast('Katılım isteğin geri çekildi'); }
       if (req && req.status === 'rejected') return toast('Bu etkinlik için isteğin onaylanmadı', 'info');
+      if (window.Sync.onEvent(e.id)) {
+        if (req && req.status === 'pending') return window.Sync.rsvp(e.id, '').then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast('Katılım isteğin geri çekildi'); });
+        if (full) return toast('Kontenjan dolu', 'info');
+        return window.Sync.rsvp(e.id, 'going', { name: me().name, email: window.Auth.account()?.email || '' }).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast(d.mine === 'pending' ? 'Katılım isteğin gönderildi · topluluk onaylayınca kesinleşecek' : 'Katılımın kaydedildi'); });
+      }
+      if (req && req.status === 'pending') { e.responses = e.responses.filter((x) => x !== req); refresh(); return toast('Katılım isteğin geri çekildi'); }
       if (full) return toast('Kontenjan dolu', 'info');
       const m = me(); e.responses = e.responses || [];
       if (req) e.responses = e.responses.filter((x) => x !== req);
@@ -697,6 +703,14 @@
   A['form-back'] = (el) => A['form-open'](el);
   A['form-confirm'] = () => {
     const d = formDraft; const e = d && E(d.id); if (!e || !e.form) return closeModal();
+    if (window.Sync.onEvent(e.id)) {
+      const had = !!K.myRequest(e);
+      return window.Sync.rsvp(e.id, 'going', d.a).then((x) => {
+        if (!x.ok) return toast(x.error, 'info');
+        formDraft = null; closeModal(); refresh();
+        toast(had ? 'Yanıtın güncellendi' : x.mine === 'pending' ? 'Kaydın alındı · topluluk onaylayınca kesinleşecek' : 'Kaydın alındı · etkinlikten 1 gün önce hatırlatılacak');
+      });
+    }
     e.responses = e.responses || [];
     const prev = e.responses.find((x) => x.user === state.me);
     const appr = K.needsApproval(e);
@@ -744,6 +758,7 @@
   const regName = (r) => r.a.name || U(r.user)?.name || 'Katılımcı';
   A['reg-ok'] = (el) => {
     const x = findReg(el); if (!x) return;
+    if (x.r.srv) return window.Sync.eventDecide(x.e.id, x.r.uid, true).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast(`${regName(x.r)} onaylandı · ${x.e.going} / ${x.e.capacity}`); });
     if (!approveReg(x.e, x.r)) return toast('Kontenjan dolu. Kontenjanı artırabilir ya da bir kaydı iptal edebilirsin.', 'info');
     state.audit.push({ ts: Date.now(), who: state.me, text: `${x.e.title}: ${regName(x.r)} katılımı onaylandı` });
     refresh(); toast(`${regName(x.r)} onaylandı · ${x.e.going} / ${x.e.capacity}`);
@@ -752,6 +767,7 @@
     const x = findReg(el); if (!x) return;
     const was = x.r.status || 'approved';
     const go = () => {
+      if (x.r.srv) return window.Sync.eventDecide(x.e.id, x.r.uid, false).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast(was === 'approved' ? 'Kayıt iptal edildi; yer boşaldı' : 'İstek reddedildi'); });
       if (was === 'approved') { x.e.going = Math.max(0, x.e.going - 1); if (x.r.user === state.me) x.e.attending = false; }
       x.r.status = 'rejected'; x.r.decided = Date.now();
       if (x.r.user === state.me) notify('event', `<b>${esc(x.e.title)}</b> katılım isteğin onaylanmadı.`, '#/etkinlik/' + x.e.id);
@@ -764,13 +780,19 @@
   A['reg-ok-all'] = (el) => {
     const e = E(el.dataset.e); if (!e || !K.canSeeResponses(e)) return;
     let n = 0, left = 0;
-    (e.responses || []).filter((r) => r.status === 'pending').sort((a, b) => a.ts - b.ts).forEach((r) => { if (approveReg(e, r)) n++; else left++; });
+    const pend = (e.responses || []).filter((r) => r.status === 'pending').sort((a, b) => a.ts - b.ts);
+    if (pend.some((r) => r.srv)) return (async () => {
+      for (const r of pend) { const d = await window.Sync.eventDecide(e.id, r.uid, true); if (d.ok) n++; else left++; }
+      refresh(); toast(left ? `${n} istek onaylandı · kontenjan doldu, ${left} istek bekliyor` : `${n} istek onaylandı`, left ? 'info' : 'ok');
+    })();
+    pend.forEach((r) => { if (approveReg(e, r)) n++; else left++; });
     if (n) state.audit.push({ ts: Date.now(), who: state.me, text: `${e.title}: ${n} katılım isteği onaylandı` });
     refresh(); toast(left ? `${n} istek onaylandı · kontenjan doldu, ${left} istek bekliyor` : `${n} istek onaylandı`, left ? 'info' : 'ok');
   };
   A['reg-filter'] = (el) => { UI.regFilter = el.dataset.value; render({ keepScroll: true }); };
   A['cap-edit'] = (el) => {
     const e = E(el.dataset.id); if (!e || !K.canSeeResponses(e)) return;
+    if (window.Sync.onEvent(e.id)) return toast('Bu etkinliğin kontenjanı sunucuda tanımlı; değiştirmek için site yöneticisine yaz.', 'info');
     openModal({ title: 'Katılım ayarları', form: 'cap-edit', formAttrs: `data-id="${e.id}"`, body: `<div class="field"><label for="cap-aud">Kimler katılabilir?</label><select class="select" id="cap-aud" name="aud">${[['herkes', 'Herkes'], ['uyeler', 'Yalnızca topluluk üyeleri']].map(([v, l]) => `<option value="${v}" ${(e.audience || 'herkes') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="field"><label for="cap-n">${esc(e.title)} · kontenjan</label><input class="input" type="number" id="cap-n" name="cap" min="1" max="100000" value="${+e.capacity > 0 ? +e.capacity : ''}" placeholder="Sınırsız" inputmode="numeric"><span class="xs muted">Şu an ${e.going} onaylı katılımcı var; kontenjan bundan az olamaz. Boş bırakırsan sınır kalkar ve katılım onaysız kesinleşir.</span></div>`,
       foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>` });
   };
@@ -868,6 +890,14 @@
       name = a.name;
     } else {
       const x = state.memberRequests[+ref.i]; if (!x || x.stage === 'site') return refresh();
+      if (x.srv) return window.Sync.memberDecide(x.community, x.uid, ok).then((d) => {
+        if (!d.ok) { closeModal(); refresh(); return toast(d.error, 'info'); }
+        const u = U(x.user); const c = C(x.community);
+        const g = tags.filter((id) => state.tags.some((t) => t.id === id && t.community === x.community));
+        if (ok && u && g.length) { u.tags = [...new Set((u.tags || []).concat(g))]; K.checkTagLoad(u.id); }
+        state.audit.push({ ts: Date.now(), who: state.me, text: `${u ? u.name : 'Üye'} üyelik başvurusu ${ok ? 'onaylandı' : 'reddedildi'} (${c.name})` });
+        closeModal(); refresh(); toast(ok ? `${u ? u.name : 'Üye'} kulübe üye yapıldı` : 'Başvuru reddedildi');
+      });
       state.memberRequests.splice(+ref.i, 1);
       const u = U(x.user); name = u.name; comm = C(x.community);
       given = tags.filter((id) => state.tags.some((t) => t.id === id && t.community === x.community));
@@ -907,6 +937,7 @@
   A['comm-delete'] = (el) => {
     const a = K.myAcademic(); const c = C(el.dataset.id);
     if (!a || !c || !K.advises(c.id)) return toast('Yalnızca danışmanı olduğun topluluğu silebilirsin', 'info');
+    if (window.Sync.onCommunity(c.id)) return toast('Bu topluluk sunucuda kayıtlı; kapatmak için site yöneticisine yaz.', 'info');
     const evs = state.events.filter((e) => e.communities.length === 1 && e.communities[0] === c.id).length;
     const shared = state.events.filter((e) => e.communities.length > 1 && e.communities.includes(c.id)).length;
     const posts = state.posts.filter((p) => p.community === c.id).length;
@@ -958,7 +989,7 @@
       foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>` });
   };
 
-  A['mod-remove'] = (el) => { const c = C(UI.adminComm); if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || c.admins.includes(el.dataset.id) || !U(el.dataset.id)) return; c.moderators = c.moderators.filter((x) => x !== el.dataset.id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(el.dataset.id).name} moderatörlükten alındı (${c.name})` }); refresh(); toast('Moderatör yetkisi kaldırıldı'); };
+  A['mod-remove'] = (el) => { const c = C(UI.adminComm); if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || c.admins.includes(el.dataset.id) || !U(el.dataset.id)) return; if (window.Sync.onCommunity(c.id)) return window.Sync.modSet(c.id, el.dataset.id, false).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast('Moderatör yetkisi kaldırıldı'); }); c.moderators = c.moderators.filter((x) => x !== el.dataset.id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(el.dataset.id).name} moderatörlükten alındı (${c.name})` }); refresh(); toast('Moderatör yetkisi kaldırıldı'); };
 
   A.unblock = (el) => { state.privacy.blocked.splice(+el.dataset.i, 1); refresh(); toast('Engel kaldırıldı'); };
   A['block-user'] = (el) => confirmModal({ title: 'Kullanıcıyı engelle', text: `<b>${esc(el.dataset.name)}</b> seni bulamayacak, mesaj gönderemeyecek ve içeriklerini görmeyeceksin. Ayarlardan geri alabilirsin.`, ok: 'Engelle', danger: true, onOk: () => { state.privacy.blocked.push(el.dataset.name); refresh(); toast('Kullanıcı engellendi'); } });
@@ -1397,6 +1428,17 @@
     if (!a || !c || !K.advises(c.id)) return toast('Yalnızca danışmanı olduğun topluluğun liderini atayabilirsin', 'info');
     const no = f.no.value.trim();
     if (!/^[0-9A-Za-z]{4,15}$/.test(no)) return toast('Geçerli bir öğrenci numarası yaz (4–15 harf ya da rakam).', 'info');
+    if (window.Sync.onCommunity(c.id)) {
+      const old = c.admins.map(U).filter(Boolean);
+      return confirmModal({ title: 'Lider ata', text: `Öğrenci numarası <b>${esc(no)}</b> olan üye <b>${esc(c.name)}</b> lideri olsun mu?${old.length ? ` Mevcut lider <b>${esc(old.map((x) => x.name).join(', '))}</b> moderatör olarak kalır.` : ''} Lider üyelik onaylarını, etkinlikleri ve moderatörleri yönetir.`, ok: 'Lider yap', onOk: async () => {
+        const d = await window.Sync.leadAssign(c.id, no);
+        if (!d.ok) return toast(d.error, 'info');
+        const u = d.assigned === d.me ? me() : U('x' + d.assigned);
+        const name = u ? u.name : 'Üye';
+        state.audit.push({ ts: Date.now(), who: state.me, by: acadBy(a), text: `${name} ${c.name} lideri olarak atandı` });
+        refresh(); toast(`${name} artık ${c.name} lideri`);
+      } });
+    }
     const u = Object.values(state.users).find((x) => x.studentNo && String(x.studentNo).toLowerCase() === no.toLowerCase());
     if (!u) return toast('Bu öğrenci numarasıyla kayıtlı üye bulunamadı', 'info');
     if (c.admins.includes(u.id)) return toast(`${u.name} zaten ${c.name} lideri`, 'info');
@@ -1670,7 +1712,7 @@
   A['code-resend'] = () => { const r = window.Auth.resendCode(); if (!r.ok) return toast(r.error, 'info'); render(); toast('Yeni doğrulama kodu gönderildi'); };
   A['code-cancel'] = () => confirmModal({ title: 'E-postayı değiştir', text: 'Bekleyen kayıt iptal edilir ve formu yeniden doldurursun. Gönderilen kod geçersiz olur.', ok: 'Formu yeniden aç', onOk: () => { window.Auth.cancelRegister(); render(); } });
   F['block-add'] = (f) => { const n = f.name.value.trim(); if (!n) return; state.privacy.blocked.push(n); refresh(); toast('Kullanıcı engellendi'); };
-  F['assign-mod'] = (f) => { const c = C(UI.adminComm); const id = f.user.value; if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || !U(id)) return toast('Moderatörleri yalnızca topluluk lideri seçer', 'info'); if (!c.moderators.includes(id)) c.moderators.push(id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(id).name} moderatör olarak atandı (${c.name})` }); refresh(); toast(`${U(id).name} moderatör olarak atandı`); };
+  F['assign-mod'] = (f) => { const c = C(UI.adminComm); const id = f.user.value; if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || !U(id)) return toast('Moderatörleri yalnızca topluluk lideri seçer', 'info'); if (window.Sync.onCommunity(c.id)) return window.Sync.modSet(c.id, id, true).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast(`${U(id).name} moderatör olarak atandı`); }); if (!c.moderators.includes(id)) c.moderators.push(id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(id).name} moderatör olarak atandı (${c.name})` }); refresh(); toast(`${U(id).name} moderatör olarak atandı`); };
   F.chat = (f) => {
     if (noMsg()) return;
     const conv = state.conversations.find((c) => c.id === f.dataset.id);
@@ -1797,6 +1839,7 @@
     if (!c || !u || id === state.me || c.admins.includes(id)) return;
     const mod = el.value === 'moderator';
     if (mod === c.moderators.includes(id)) return;
+    if (window.Sync.onCommunity(c.id)) return window.Sync.modSet(c.id, id, mod).then((d) => { if (!d.ok) { render({ keepScroll: true }); return toast(d.error, 'info'); } render({ keepScroll: true }); toast(mod ? `${u.name}, ${c.name} moderatörü oldu` : `${u.name} artık üye`); });
     c.moderators = c.moderators.filter((x) => x !== id); if (mod) c.moderators.push(id);
     state.audit.push({ ts: Date.now(), who: state.me, text: `${u.name} ${mod ? 'moderatör olarak atandı' : 'moderatörlükten alındı'} (${c.name})` });
     render({ keepScroll: true }); toast(mod ? `${u.name}, ${c.name} moderatörü oldu` : `${u.name} artık üye`);

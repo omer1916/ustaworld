@@ -12,7 +12,6 @@ public static class Social
 {
     private const int FeedSize = 150;
     private const int PostsPerHour = 30;
-    private static readonly Regex RxEvent = new Regex("^[a-z0-9]{1,24}$");
     private const int MaxPhotos = 6;
     private const long MaxPhotoBytes = 15L * 1024 * 1024;          // fotoğraflar küçültülmeden saklanır
     private const int UploadsPerDay = 60;
@@ -24,11 +23,31 @@ public static class Social
 
     // Topluluk kataloğu (assets/js/data.js ile aynı). Herkese açık olanlara doğrudan katılınır,
     // diğerlerinde istek yöneticinin onayını bekler.
-    private static readonly Dictionary<string, bool> Communities = new Dictionary<string, bool>
+    public static readonly Dictionary<string, bool> Communities = new Dictionary<string, bool>
     {
         { "doga", true }, { "kodkahve", true }, { "bisiklet", true }, { "muzik", true },
         { "foto", false }, { "gonullu", false }
     };
+
+    // Etkinlik kataloğu (assets/js/data.js ile aynı): düzenleyen topluluklar, kontenjan, yalnızca üyelere mi açık.
+    // Kontenjanlı etkinlikte kayıt önce "pending" olur; topluluk yetkilisi onaylayınca "going".
+    public sealed class EventInfo
+    {
+        public string[] Communities; public int Capacity; public bool MembersOnly;
+        public EventInfo(int capacity, bool membersOnly, params string[] communities) { Capacity = capacity; MembersOnly = membersOnly; Communities = communities; }
+    }
+    public static readonly Dictionary<string, EventInfo> Events = new Dictionary<string, EventInfo>
+    {
+        { "e1", new EventInfo(80, false, "doga", "bisiklet") },
+        { "e2", new EventInfo(60, true, "kodkahve") },
+        { "e3", new EventInfo(120, false, "muzik") },
+        { "e4", new EventInfo(50, false, "bisiklet") },
+        { "e5", new EventInfo(30, false, "foto", "kodkahve") },
+        { "e6", new EventInfo(100, false, "gonullu") },
+        { "e7", new EventInfo(50, false, "doga") }
+    };
+    private const int MaxAnswers = 20;
+    private const int OrphanSweep = 10;                            // her yüklemede en fazla bu kadar sahipsiz dosya silinir
     private static readonly string[] Visibilities = { "Herkese açık", "Topluluk üyeleri", "Arkadaşlar", "Sadece ben" };
 
     // Kullanıcının görebildiği gönderiler. "Arkadaşlar" ilişkisi henüz sunucuda olmadığı için şimdilik yalnızca yazar görür.
@@ -71,7 +90,7 @@ public static class Social
         Dictionary<string, object> rsvp = new Dictionary<string, object>();
         using (SqlCommand cmd = new SqlCommand(
             "SELECT EventId, SUM(CASE WHEN Status = 'going' THEN 1 ELSE 0 END), SUM(CASE WHEN Status = 'interested' THEN 1 ELSE 0 END), " +
-            "MAX(CASE WHEN UserId = @me THEN Status END) FROM dbo.EventRsvps GROUP BY EventId", conn))
+            "MAX(CASE WHEN UserId = @me THEN Status END), MAX(CASE WHEN UserId = @me THEN Answers END) FROM dbo.EventRsvps GROUP BY EventId", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
             using (SqlDataReader rd = cmd.ExecuteReader())
@@ -81,10 +100,12 @@ public static class Social
                     e["going"] = rd.GetInt32(1);
                     e["interested"] = rd.GetInt32(2);
                     e["mine"] = rd.IsDBNull(3) ? "" : rd.GetString(3);
+                    e["answers"] = Teams.ParseAnswers(rd.IsDBNull(4) ? "" : rd.GetString(4));
                     rsvp[rd.GetString(0)] = e;
                 }
         }
         r["rsvp"] = rsvp;
+        Teams.AddTo(r, conn, me);
         return r;
     }
 
@@ -129,7 +150,7 @@ public static class Social
         return r;
     }
 
-    private static bool IsMember(SqlConnection conn, int me, string community)
+    public static bool IsMember(SqlConnection conn, int me, string community)
     {
         using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Memberships WHERE UserId = @me AND Community = @c AND Status = 'member'", conn))
         {
@@ -320,6 +341,7 @@ public static class Social
                 if (rd.GetInt64(1) + size > StorageLimit) throw new ApiException(507, Api.Err("Fotoğraf deposu doldu. Site yöneticisine haber ver."));
             }
         }
+        SweepOrphans(conn);
         string key = "p/" + me + "/" + DateTime.UtcNow.ToString("yyyyMM") + "/" + Passwords.NewToken() + "." + ext;
         using (SqlCommand cmd = new SqlCommand("INSERT INTO dbo.Uploads (ObjectKey, UserId, Size) VALUES (@k, @me, @s)", conn))
         {
@@ -333,6 +355,24 @@ public static class Social
         r["url"] = R2.PresignPut(key, type, size);
         r["src"] = R2.PublicUrl(key);
         return r;
+    }
+
+    // Yüklenip bir gün içinde hiçbir gönderiye eklenmeyen fotoğrafları depodan sil (sayfa kapanmış, gönderi vazgeçilmiş vb.)
+    private static void SweepOrphans(SqlConnection conn)
+    {
+        List<string> keys = new List<string>();
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT TOP (" + OrphanSweep + ") ObjectKey FROM dbo.Uploads WHERE PostId IS NULL AND CreatedAt < DATEADD(DAY, -1, SYSUTCDATETIME()) ORDER BY CreatedAt", conn))
+        using (SqlDataReader rd = cmd.ExecuteReader())
+            while (rd.Read()) keys.Add(rd.GetString(0));
+        foreach (string k in keys)
+        {
+            using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Uploads WHERE ObjectKey = @k AND PostId IS NULL", conn))
+            {
+                cmd.Parameters.Add("@k", SqlDbType.VarChar, 100).Value = k;
+                if (cmd.ExecuteNonQuery() > 0) R2.TryDelete(k);
+            }
+        }
     }
 
     public static object Like(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
@@ -360,7 +400,7 @@ public static class Social
     }
 
     /* ---------- topluluk üyeliği ---------- */
-    private static string CommunityOf(Dictionary<string, object> d)
+    public static string CommunityOf(Dictionary<string, object> d)
     {
         string c = Api.Str(d, "community");
         if (!Communities.ContainsKey(c)) throw new ApiException(400, Api.Err("Topluluk bulunamadı."));
@@ -410,7 +450,8 @@ public static class Social
     {
         int me = Api.RequireUser(ctx, conn);
         string c = CommunityOf(d);
-        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Memberships WHERE UserId = @me AND Community = @c", conn))
+        using (SqlCommand cmd = new SqlCommand(
+            "DELETE FROM dbo.Memberships WHERE UserId = @me AND Community = @c; DELETE FROM dbo.CommunityRoles WHERE UserId = @me AND Community = @c", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
             cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;
@@ -419,23 +460,86 @@ public static class Social
         return MembershipResult(conn, me, c);
     }
 
-    /* ---------- etkinlik katılımı ---------- */
-    public static object Rsvp(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    /* ---------- etkinlik katılımı ----------
+       going: kayıt isteği (kontenjanlı etkinlikte "pending", yetkili onaylayınca "going")
+       interested: ilgileniyorum · boş: kaydı / ilgiyi geri çek. Reddedilen kayıt yeniden istenemez. */
+    public static string EventOf(Dictionary<string, object> d)
     {
-        int me = Api.RequireUser(ctx, conn);
         string ev = Api.Str(d, "event");
-        if (!RxEvent.IsMatch(ev)) throw new ApiException(400, Api.Err("Etkinlik bulunamadı."));
-        string status = Api.Str(d, "status");
-        if (status != "going" && status != "interested") status = "";
-        using (SqlCommand cmd = new SqlCommand(status.Length == 0
-            ? "DELETE FROM dbo.EventRsvps WHERE UserId = @me AND EventId = @e"
-            : "MERGE dbo.EventRsvps AS t USING (SELECT @me AS UserId, @e AS EventId) AS s ON t.UserId = s.UserId AND t.EventId = s.EventId " +
-              "WHEN MATCHED THEN UPDATE SET Status = @s WHEN NOT MATCHED THEN INSERT (UserId, EventId, Status) VALUES (@me, @e, @s);", conn))
+        if (!Events.ContainsKey(ev)) throw new ApiException(400, Api.Err("Etkinlik bulunamadı."));
+        return ev;
+    }
+
+    private static string RsvpOf(SqlConnection conn, int me, string ev)
+    {
+        using (SqlCommand cmd = new SqlCommand("SELECT Status FROM dbo.EventRsvps WHERE UserId = @me AND EventId = @e", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
             cmd.Parameters.Add("@e", SqlDbType.VarChar, 24).Value = ev;
-            cmd.Parameters.Add("@s", SqlDbType.VarChar, 10).Value = status;
-            cmd.ExecuteNonQuery();
+            object v = cmd.ExecuteScalar();
+            return v == null ? "" : (string)v;
+        }
+    }
+
+    public static int GoingCount(SqlConnection conn, string ev)
+    {
+        using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.EventRsvps WHERE EventId = @e AND Status = 'going'", conn))
+        {
+            cmd.Parameters.Add("@e", SqlDbType.VarChar, 24).Value = ev;
+            return Convert.ToInt32(cmd.ExecuteScalar());
+        }
+    }
+
+    public static object Rsvp(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        string ev = EventOf(d);
+        EventInfo info = Events[ev];
+        string status = Api.Str(d, "status");
+        if (status != "going" && status != "interested") status = "";
+        string cur = RsvpOf(conn, me, ev);
+        if (cur == "rejected") throw new ApiException(409, Api.Err("Bu etkinlik için kaydın onaylanmadı."));
+
+        string sql;
+        string answers = "";
+        string next = status;
+        if (status == "going")
+        {
+            Dictionary<string, string> roles = Teams.RolesOf(conn, me);
+            bool staff = false, member = false;
+            foreach (string c in info.Communities) { if (roles.ContainsKey(c)) staff = true; if (IsMember(conn, me, c)) member = true; }
+            if (info.MembersOnly && !member && !staff) throw new ApiException(403, Api.Err("Bu etkinlik yalnızca düzenleyen toplulukların üyelerine açık."));
+            answers = Teams.ReadAnswers(d);
+            if (cur == "going" || cur == "pending")
+            {
+                next = cur;
+                sql = "UPDATE dbo.EventRsvps SET Answers = @a WHERE UserId = @me AND EventId = @e";
+            }
+            else
+            {
+                if (info.Capacity > 0 && GoingCount(conn, ev) >= info.Capacity) throw new ApiException(409, Api.Err("Kontenjan dolu."));
+                next = info.Capacity > 0 ? "pending" : "going";
+                sql = "MERGE dbo.EventRsvps AS t USING (SELECT @me AS UserId, @e AS EventId) AS s ON t.UserId = s.UserId AND t.EventId = s.EventId " +
+                      "WHEN MATCHED THEN UPDATE SET Status = @s, Answers = @a, CreatedAt = SYSUTCDATETIME(), DecidedAt = NULL " +
+                      "WHEN NOT MATCHED THEN INSERT (UserId, EventId, Status, Answers) VALUES (@me, @e, @s, @a);";
+            }
+        }
+        else if (status == "interested")
+        {
+            if (cur == "going" || cur == "pending") throw new ApiException(409, Api.Err("Bu etkinliğe zaten kaydın var."));
+            sql = "MERGE dbo.EventRsvps AS t USING (SELECT @me AS UserId, @e AS EventId) AS s ON t.UserId = s.UserId AND t.EventId = s.EventId " +
+                  "WHEN MATCHED THEN UPDATE SET Status = @s, Answers = @a WHEN NOT MATCHED THEN INSERT (UserId, EventId, Status, Answers) VALUES (@me, @e, @s, @a);";
+        }
+        else sql = "DELETE FROM dbo.EventRsvps WHERE UserId = @me AND EventId = @e";
+
+        using (SqlCommand cmd = new SqlCommand(sql, conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.Add("@e", SqlDbType.VarChar, 24).Value = ev;
+            cmd.Parameters.Add("@s", SqlDbType.VarChar, 10).Value = next;
+            cmd.Parameters.Add("@a", SqlDbType.NVarChar, 4000).Value = answers;
+            try { cmd.ExecuteNonQuery(); }
+            catch (SqlException ex) { if (ex.Number != 2627) throw; }
         }
         Dictionary<string, object> r = Ok();
         using (SqlCommand cmd = new SqlCommand(
@@ -449,7 +553,7 @@ public static class Social
                 r["interested"] = rd.IsDBNull(1) ? 0 : rd.GetInt32(1);
             }
         }
-        r["event"] = ev; r["mine"] = status;
+        r["event"] = ev; r["mine"] = next; r["answers"] = Teams.ParseAnswers(answers);
         return r;
     }
 }

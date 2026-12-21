@@ -183,6 +183,25 @@
     state.deptV = 1;
   }
 
+  /* Gerçek hesapta örnek kişilerin içeriği gösterilmez: örnek gönderi, hikâye, sohbet, bildirim, başvuru,
+     şikâyet, etkinlik kaydı ve puanları kaldırılır. Topluluk / etkinlik kataloğu kalır; ekipleri, üye ve
+     katılımcı sayıları sunucudan gelir (sync.js). Demo modu olduğu gibi kalır.
+     Yukarıdaki geçişler örnek veri ekleyebildiği için bu adım en sonda çalışmalı. */
+  if (mode === 'account' && state.realV !== 1) {
+    const me0 = state.me;
+    state.posts = (state.posts || []).filter((p) => p.srv || (p.author.kind === 'user' && p.author.id === me0 && !/^p\d+$/.test(String(p.id))));
+    state.posts.forEach((p) => { p.comments = (p.comments || []).filter((c) => c.user === me0); });
+    ['stories', 'conversations', 'memberRequests', 'reports', 'audit', 'feedback', 'gallery', 'activity', 'tagAlerts'].forEach((k) => { state[k] = []; });
+    state.notifications = (state.notifications || []).filter((n) => /^nt-(welcome|app|res-)/.test(n.id));
+    state.devices = [{ id: 'dv-here', name: 'Bu tarayıcı', place: 'şu an aktif', current: true }];
+    if (state.privacy) state.privacy.blocked = [];
+    state.connections = { incoming: [], sent: [], suggestions: [], friends: [], followers: [] };
+    const seed = window.SEED();               // yalnızca örnek katalog sıfırlanır; hesabın kendi oluşturdukları kalır
+    (state.events || []).filter((e) => seed.events.some((x) => x.id === e.id)).forEach((e) => { e.responses = []; e.ratings = []; e.attending = false; e.interested = false; e.going = 0; });
+    Object.values(state.communities || {}).filter((c) => seed.communities[c.id]).forEach((c) => { c.admins = []; c.moderators = []; c.members = 0; c.joined = false; });
+    state.realV = 1;
+  }
+
   let warnedQuota = false;
   function save(quiet) {
     try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }

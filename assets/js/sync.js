@@ -1,5 +1,7 @@
 /* Ustaworld · sunucu eşitlemesi (yalnızca hesapla giriş yapılmışken)
-   Sunucuda tutulanlar: kullanıcı gönderileri ve beğenileri, topluluk üyelikleri, etkinliğe katılım / ilgi.
+   Sunucuda tutulanlar: kullanıcı gönderileri ve beğenileri, topluluk üyelikleri, etkinliğe katılım / ilgi,
+   topluluk ekipleri (danışman, lider, moderatör), üyelik başvuruları, etkinlik kayıtları ve form yanıtları.
+   Hesap modunda sayılar yalnızca gerçek kullanıcılardan gelir (örnek üye / katılımcı sayıları eklenmez).
    Örnek (demo) topluluk, etkinlik ve gönderiler temel katalog olarak tarayıcıda kalır; sunucudaki gerçek
    veriler bu kataloğun üstüne eklenir. Demo modunda hiçbir şey sunucuya gitmez. */
 (function () {
@@ -33,14 +35,18 @@
   const isServerPost = (p) => !!p && typeof p.id === 'string' && p.id.startsWith('s');
   const serverId = (p) => +String(p.id).slice(1);
 
-  // Sunucudaki yazarı uygulamanın kullanıcı listesine ekle
-  function authorKey(sp) {
-    if (sp.userId === myId) return state.me;
-    const id = 'x' + sp.userId;
-    const u = state.users[id] || (state.users[id] = { id, hue: sp.userId % 6, bio: '', tags: [] });
-    Object.assign(u, { name: sp.name, handle: sp.username, city: sp.city || '', dept: sp.dept || '' });
+  // Sunucudaki kişiyi uygulamanın kullanıcı listesine ekle (kendisi ise state.me)
+  function personKey(p) {
+    if (!p || !p.id) return null;
+    if (p.id === myId) return state.me;
+    const id = 'x' + p.id;
+    const u = state.users[id] || (state.users[id] = { id, hue: p.id % 6, bio: '', tags: [] });
+    Object.assign(u, { name: p.name, handle: p.username, city: p.city || '', dept: p.dept || '' });
+    if (p.studentNo !== undefined) u.studentNo = p.studentNo;
+    if (p.grad !== undefined) { u.grad = !!p.grad; u.gradYear = p.gradYear || ''; }
     return id;
   }
+  const authorKey = (sp) => personKey({ id: sp.userId, name: sp.name, username: sp.username, city: sp.city, dept: sp.dept });
   function toPost(sp, prev) {
     return {
       id: 's' + sp.id, srv: true, author: { kind: 'user', id: authorKey(sp) }, community: sp.community || null, ts: sp.ts,
@@ -57,17 +63,40 @@
 
   function applyMembership(id, status, count) {
     const c = K.C(id); if (!c) return;
-    if (c.baseMembers === undefined) c.baseMembers = Math.max(0, c.members - (c.joined ? 1 : 0));
-    c.members = c.baseMembers + (count || 0);
-    c.joined = status === 'member' || K.manages(id);
+    c.members = count || 0;
+    c.joined = status === 'member';
     c.requested = status === 'pending';
   }
+  const REG = { going: 'approved', pending: 'pending', rejected: 'rejected' };
+  const regOf = (uid, key, g) => ({ id: 'sr' + uid, srv: true, uid, user: key, ts: g.ts || Date.now(), status: REG[g.status], a: g.answers || {} });
+  // Kendi kaydı: yöneticiye tüm liste gelmediyse e.responses yalnızca kendi isteğini taşır
   function applyRsvp(id, r) {
     const e = K.E(id); if (!e) return;
-    if (e.baseGoing === undefined) e.baseGoing = Math.max(0, e.going - (e.attending ? 1 : 0));
-    e.going = e.baseGoing + (r.going || 0);
-    if (!e.form && !K.needsApproval(e)) e.attending = r.mine === 'going';
+    e.going = r.going || 0;
+    e.attending = r.mine === 'going';
     e.interested = r.mine === 'interested';
+    e.responses = (e.responses || []).filter((x) => x.srv && x.user !== state.me);
+    if (REG[r.mine]) e.responses.push(regOf(myId, state.me, { status: r.mine, answers: r.answers, ts: (K.myRequest(e) || {}).ts }));
+  }
+  function applyTeams(d) {
+    const teams = d.teams || {};
+    const roster = (d.manage && d.manage.rosters) || {};
+    COMMUNITIES.forEach((id) => {
+      const c = K.C(id); if (!c) return;
+      const t = teams[id] || [];
+      c.admins = t.filter((x) => x.role === 'leader').map(personKey);
+      c.moderators = c.admins.concat(t.filter((x) => x.role === 'moderator').map(personKey));
+      if (roster[id]) c.roster = roster[id].map(personKey); else delete c.roster;
+    });
+    // Danışman akademisyen: hesabın akademisyen kaydına sunucudaki danışmanlıklar yazılır
+    const a = (state.academics || []).find((x) => x.demo);
+    if (a && K.mode === 'account') a.communities = (d.advises || []).slice();
+    const m = d.manage || { requests: [], regs: {} };
+    state.memberRequests = (m.requests || []).map((q) => ({ srv: true, uid: q.user.id, user: personKey(q.user), community: q.community, ts: q.ts, dept: q.user.dept, studentNo: q.user.studentNo, grad: !!q.user.grad, gradYear: q.user.gradYear || '' }));
+    Object.keys(m.regs || {}).forEach((ev) => {
+      const e = K.E(ev); if (!e) return;
+      e.responses = m.regs[ev].map((g) => regOf(g.user.id, personKey(g.user), g));
+    });
   }
 
   function merge(d) {
@@ -77,7 +106,11 @@
     d.posts.forEach((sp) => state.posts.push(toPost(sp, prev.get('s' + sp.id))));
     state.posts.sort((a, b) => b.ts - a.ts);
     COMMUNITIES.forEach((id) => applyMembership(id, d.memberships[id] || '', d.memberCounts[id] || 0));
+    EVENTS.forEach((id) => { const e = K.E(id); if (e) e.responses = []; });
+    applyTeams(d);
     EVENTS.forEach((id) => applyRsvp(id, d.rsvp[id] || { going: 0, interested: 0, mine: '' }));
+    K.sync();                                  // yönetilen topluluklar sunucudaki rollere göre yeniden hesaplanır
+    if (!K.allowedRoles().includes(state.role)) state.role = 'uye';
     K.save(true);
   }
 
@@ -122,7 +155,18 @@
   }
   async function join(id) { const d = await call('join', { community: id }); if (d.ok) applyMembership(id, d.status, d.count); return d; }
   async function leave(id) { const d = await call('leave', { community: id }); if (d.ok) applyMembership(id, d.status, d.count); return d; }
-  async function rsvp(id, status) { const d = await call('rsvp', { event: id, status }); if (d.ok) applyRsvp(id, d); return d; }
+  async function rsvp(id, status, answers) {
+    const d = await call('rsvp', { event: id, status, answers: answers || null });
+    if (d.ok) { applyRsvp(id, d); K.save(true); }
+    return d;
+  }
+  // Yetkili işlemleri: sunucu güncel durumu döndürür, olduğu gibi işlenir
+  async function manage(op, body) { const d = await call(op, body); if (d.ok) merge(d); return d; }
+  const uidOf = (key) => (key === state.me ? myId : +String(key).replace(/^x/, ''));
+  const memberDecide = (community, uid, ok) => manage('member-decide', { community, user: uid, ok: !!ok });
+  const modSet = (community, key, on) => manage('mod-set', { community, user: uidOf(key), on: !!on });
+  const leadAssign = (community, studentNo) => manage('lead-assign', { community, studentNo });
+  const eventDecide = (event, uid, ok) => manage('event-decide', { event, user: uid, ok: !!ok });
 
   /* ---------- fotoğraf: üst veriyi temizle, küçültmeden yükle ----------
      Görüntü verisine dokunulmaz (kalite aynı kalır). Silinen: GPS konumu, cihaz modeli, çekim tarihi, XMP/IPTC.
@@ -221,5 +265,5 @@
     return { ok: true, key: d.key, src: d.src };
   }
 
-  window.Sync = { active, onCommunity, onEvent, load, cleanPhoto, uploadPhoto, isServerPost, createPost, editPost, deletePost, like, join, leave, rsvp };
+  window.Sync = { active, onCommunity, onEvent, load, cleanPhoto, uploadPhoto, isServerPost, createPost, editPost, deletePost, like, join, leave, rsvp, memberDecide, modSet, leadAssign, eventDecide };
 })();

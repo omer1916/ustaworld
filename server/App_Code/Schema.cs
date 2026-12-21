@@ -110,7 +110,24 @@ BEGIN
     CreatedAt DATETIME2    NOT NULL CONSTRAINT DF_Uploads_CreatedAt DEFAULT SYSUTCDATETIME()
   );
   CREATE INDEX IX_Uploads_UserId ON dbo.Uploads (UserId, CreatedAt);
-END;";
+END;
+IF OBJECT_ID(N'dbo.CommunityRoles', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.CommunityRoles (
+    UserId    INT         NOT NULL CONSTRAINT FK_CommunityRoles_Users REFERENCES dbo.Users (Id) ON DELETE CASCADE,
+    Community VARCHAR(40) NOT NULL,
+    Role      VARCHAR(10) NOT NULL,
+    CreatedAt DATETIME2   NOT NULL CONSTRAINT DF_CommunityRoles_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_CommunityRoles PRIMARY KEY (UserId, Community)
+  );
+  CREATE INDEX IX_CommunityRoles_Community ON dbo.CommunityRoles (Community, Role);
+END;
+IF COL_LENGTH(N'dbo.EventRsvps', N'Answers') IS NULL
+  ALTER TABLE dbo.EventRsvps ADD Answers NVARCHAR(4000) NOT NULL CONSTRAINT DF_EventRsvps_Answers DEFAULT N'';
+IF COL_LENGTH(N'dbo.EventRsvps', N'DecidedAt') IS NULL
+  ALTER TABLE dbo.EventRsvps ADD DecidedAt DATETIME2 NULL;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_Uploads_Orphans' AND object_id = OBJECT_ID(N'dbo.Uploads'))
+  CREATE INDEX IX_Uploads_Orphans ON dbo.Uploads (CreatedAt) WHERE PostId IS NULL;";
 
     public static void Ensure()
     {

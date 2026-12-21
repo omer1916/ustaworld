@@ -3,7 +3,7 @@
    oturum, JavaScript'in okuyamadığı HttpOnly bir çerezle yürür.
    Tarayıcıda yalnızca hesabın profil bilgisinin bir kopyası (şifre / özet / belirteç YOK) ve
    "oturum açık" işareti tutulur; her sayfa açılışında sunucuya sorularak doğrulanır.
-   Not: Akış, gönderiler, kulüp başvuruları gibi çalışma alanı verileri şimdilik hâlâ bu tarayıcıda durur. */
+   Gönderi, üyelik, görev ve etkinlik kayıtları için bkz. sync.js. Kalan ekran verileri bu tarayıcıda durur. */
 (function () {
   'use strict';
   const K = window.Core;
@@ -143,8 +143,9 @@
     });
     if (!res.ok || !res.account) return { ok: false, errors: res.errors || null, error: res.error || 'Kayıt tamamlanamadı.' };
     const a = res.account;
-    // Kulüp başvurusu: yöneticinin onay listesine düşer (şimdilik bu tarayıcıda)
-    if (a.role === 'uye' && (a.club || a.grad)) {
+    // Kulüp başvurusu sunucuda bekleyen üyelik olarak liderin listesine düşer.
+    // Mezun doğrulaması henüz sunucuda değil: site yöneticisinin listesi şimdilik bu tarayıcıda.
+    if (a.role === 'uye' && a.grad) {
       const apps = K.readApps().filter((x) => x.username !== a.username);
       apps.push({ id: 'ap' + Date.now().toString(36), name: a.name, username: a.username, email: a.email, city: a.city, dept: a.dept, studentNo: a.studentNo, grad: a.grad, gradYear: a.gradYear, note: a.note, club: a.club, ts: Date.now(), status: a.grad ? 'review' : 'pending' });
       K.writeApps(apps);

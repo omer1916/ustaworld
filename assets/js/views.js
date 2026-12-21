@@ -219,7 +219,7 @@
           ${window.Auth.sampleOpen() ? `<button type="button" class="btn btn-block" data-action="sample-login">${icon('user', 'ico-sm')}Örnek hesapla giriş yap</button>` : ''}
           <button type="button" class="btn btn-ghost btn-block" data-action="enter-demo" data-role="uye">Hesapsız demoya göz at</button>
         </div>
-        <p class="xs muted" style="text-align:center;margin:0"><a class="link" href="#/sss">Sık sorulan sorular</a> · <a class="link" href="#/hakkimizda">Hakkımızda</a></p>`, authSideDefault())
+        <p class="xs muted" style="text-align:center;margin:0"><a class="link" href="#/sss">Sık sorulan sorular</a> · <a class="link" href="#/hakkimizda">Hakkımızda</a> · <a class="link" href="#/gizlilik">Aydınlatma metni</a></p>`, authSideDefault())
     };
   };
 
@@ -273,7 +273,7 @@
           ${pwField('rg-pass', 'password', 'Şifre', 'new-password', ' minlength="8"')}
           <div class="strength" id="rg-strength" aria-live="polite"><div class="strength-bar"><i></i><i></i><i></i><i></i><i></i></div><span>En az 8 karakter; harf ve rakam içermeli.</span></div>
           ${pwField('rg-confirm', 'confirm', 'Şifre (tekrar)', 'new-password')}
-          <div class="field"><label class="check" style="align-items:flex-start"><input type="checkbox" name="consent" id="rg-consent" aria-describedby="rg-consent-err"><span><b>Kullanım koşullarını</b> ve kişisel verilerin işlenmesine ilişkin aydınlatma metnini okudum, onaylıyorum.</span></label><span class="field-error" id="rg-consent-err" role="alert"></span></div>
+          <div class="field"><label class="check" style="align-items:flex-start"><input type="checkbox" name="consent" id="rg-consent" aria-describedby="rg-consent-err"><span><a class="link" href="#/gizlilik" target="_blank" rel="noopener">Kişisel verilerin korunması aydınlatma metnini ve kullanım kurallarını</a> okudum; kurallara uymayı kabul ediyorum.</span></label><span class="field-error" id="rg-consent-err" role="alert"></span></div>
           <button class="btn btn-primary btn-lg btn-block">Hesabı oluştur</button>
         </form>`, authSideDefault())
     };
@@ -1179,21 +1179,30 @@
     const commSel = `<label class="sr-only" for="admin-comm">Topluluk</label><select class="select" id="admin-comm" data-change="admin-comm" style="width:auto">${K.MANAGED.map((id) => `<option value="${id}" ${UI.adminComm === id ? 'selected' : ''}>${esc(C(id).name)}</option>`).join('')}</select>`;
     let body = '';
     if (tab === 'genel') {
-      const max = Math.max(...state.activity.map((a) => a.posts));
+      // Gerçek hesapta sayılar gerçek gönderi, üyelik ve kayıtlardan hesaplanır; demoda örnek değerler gösterilir
+      const real = K.mode === 'account';
+      const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+      const activity = !real ? state.activity : Array.from({ length: 7 }, (_, i) => {
+        const a = new Date(day0); a.setDate(a.getDate() - 6 + i); const b = new Date(a); b.setDate(b.getDate() + 1);
+        return { d: new Intl.DateTimeFormat('tr-TR', { weekday: 'short' }).format(a), posts: state.posts.filter((p) => K.MANAGED.includes(p.community) && p.ts >= +a && p.ts < +b).length };
+      });
+      const max = Math.max(1, ...activity.map((a) => a.posts));
       const open = state.reports.filter((x) => x.status === 'Bekliyor').length;
       const top = state.posts.filter((p) => p.community && K.MANAGED.includes(p.community)).sort((a, b) => b.likes - a.likes).slice(0, 4);
       body = `<div class="stat-grid">
+          ${real ? [['Üye', K.MANAGED.reduce((t, id) => t + C(id).members, 0)], ['Bugün gönderi', activity[6].posts], ['Bekleyen üyelik', state.memberRequests.filter((x) => K.MANAGED.includes(x.community)).length], ['Bekleyen etkinlik kaydı', state.events.filter((e) => K.canSeeResponses(e)).reduce((t, e) => t + (e.responses || []).filter((r) => r.status === 'pending').length, 0)], ['Açık şikâyet', open]].map(([l, v]) => `<div class="card stat"><div class="label">${l}</div><div class="value">${num(v)}</div></div>`).join('') : `
           <div class="card stat"><div class="label">Aktif kullanıcı</div><div class="value">${num(2184)}</div><div class="delta">▲ %9 bu hafta</div></div>
           <div class="card stat"><div class="label">7 / 30 gün geri dönüş</div><div class="value">%46 / %31</div><div class="delta">▲ 3 puan</div></div>
-          <div class="card stat"><div class="label">Bugün gönderi</div><div class="value">${state.activity[6].posts}</div><div class="delta">▲ %6 dünden</div></div>
+          <div class="card stat"><div class="label">Bugün gönderi</div><div class="value">${activity[6].posts}</div><div class="delta">▲ %6 dünden</div></div>
           <div class="card stat"><div class="label">Şikâyet çözüm süresi</div><div class="value">3,2 sa</div><div class="delta">${open} açık şikâyet</div></div>
           <div class="card stat"><div class="label">Kullanıcı memnuniyeti</div><div class="value">4,6 / 5</div><div class="delta">▲ 0,2</div></div>
+          `}
         </div>
         <section class="card card-pad stack">
           <div class="row-between"><h2 style="font-size:16px">Haftalık gönderi sayısı</h2><span class="small muted">Son 7 gün · tüm yönetilen topluluklar</span></div>
-          <div class="bars" role="img" aria-label="Haftalık gönderi sayısı: ${state.activity.map((a) => a.d + ' ' + a.posts).join(', ')}">${state.activity.map((a) => `<div class="bar" tabindex="0" style="--h:${a.posts / max * 100}%"><span style="height:${a.posts / max * 100}%"></span><em class="tip" style="font-style:normal">${a.d}: ${a.posts} gönderi</em></div>`).join('')}</div>
-          <div class="bars-x" aria-hidden="true">${state.activity.map((a) => `<span>${a.d}</span>`).join('')}</div>
-          <details class="small"><summary class="link" style="cursor:pointer">Tablo olarak göster</summary><div class="table-wrap"><table><thead><tr><th>Gün</th><th>Gönderi</th></tr></thead><tbody>${state.activity.map((a) => `<tr><td>${a.d}</td><td>${a.posts}</td></tr>`).join('')}</tbody></table></div></details>
+          <div class="bars" role="img" aria-label="Haftalık gönderi sayısı: ${activity.map((a) => a.d + ' ' + a.posts).join(', ')}">${activity.map((a) => `<div class="bar" tabindex="0" style="--h:${a.posts / max * 100}%"><span style="height:${a.posts / max * 100}%"></span><em class="tip" style="font-style:normal">${a.d}: ${a.posts} gönderi</em></div>`).join('')}</div>
+          <div class="bars-x" aria-hidden="true">${activity.map((a) => `<span>${a.d}</span>`).join('')}</div>
+          <details class="small"><summary class="link" style="cursor:pointer">Tablo olarak göster</summary><div class="table-wrap"><table><thead><tr><th>Gün</th><th>Gönderi</th></tr></thead><tbody>${activity.map((a) => `<tr><td>${a.d}</td><td>${a.posts}</td></tr>`).join('')}</tbody></table></div></details>
         </section>
         <section class="card"><div class="card-head"><h2>İçerik performansı</h2><span class="small muted">En çok etkileşim alanlar</span></div>
           <div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Gönderi</th><th>Topluluk</th><th>Beğeni</th><th>Paylaşım</th></tr></thead><tbody>${top.map((p) => `<tr><td style="max-width:260px"><a class="link ellipsis" style="display:block" href="#/topluluk/${p.community}">${esc((p.text || '').slice(0, 48))}…</a></td><td>${esc(C(p.community).name)}</td><td>${num(p.likes)}</td><td>${p.shares}</td></tr>`).join('')}</tbody></table></div></section>`;
@@ -1236,7 +1245,8 @@
         ${done.length ? `<section class="card"><div class="card-head"><h2>Sonuçlanan destekler</h2></div><div class="list pledge-list" style="margin-top:6px">${done.map(({ n, p }) => pledgeRow(n, p, true)).join('')}</div></section>` : ''}`;
     } else if (tab === 'moderatorler') {
       const mods = comm.moderators.map(U).filter(Boolean);
-      const cands = Object.values(state.users).filter((u) => !comm.moderators.includes(u.id) && u.id !== state.me);
+      // Sunucudaki toplulukta adaylar gerçek üye listesinden gelir (comm.roster)
+      const cands = (comm.roster ? comm.roster.map(U).filter(Boolean) : Object.values(state.users)).filter((u) => !comm.moderators.includes(u.id) && u.id !== state.me);
       const acs = (state.academics || []).filter((a) => a.communities.includes(comm.id));
       body = `<div class="row pad-x">${commSel}</div>
         <section class="card"><div class="card-head"><h2>${esc(comm.name)} · ekip</h2></div><div class="list" style="margin-top:6px">${mods.map((u) => `<div class="list-item">${avatar({ ...u, kind: 'user' }, 'md')}<span class="grow"><b>${esc(u.name)}</b><span>${comm.admins.includes(u.id) ? 'Lider · akademisyen atadı' : 'Moderatör'}${u.studentNo ? ' · öğr. no ' + esc(u.studentNo) : ''}</span></span><div class="btn-row">${comm.admins.includes(u.id) ? '<span class="badge amber">Lider</span>' : `<button class="btn btn-sm" data-action="mod-remove" data-id="${u.id}">Yetkiyi kaldır</button>`}</div></div>`).join('')}</div></section>
@@ -1699,6 +1709,26 @@
     const faq = `<div class="card faq">${FAQS.map(([q, a], i) => `<details ${i === 0 ? 'open' : ''}><summary>${q}${icon('chevronDown')}</summary><div class="answer">${a}</div></details>`).join('')}</div>`;
     if (!window.Auth.isAuthed()) return { title: 'Sık sorulan sorular', layout: 'bare', html: authShell(`<div class="stack" style="gap:6px"><h1>Sık sorulan sorular</h1><p class="muted"><a class="link" href="#/giris">Giriş ekranına dön</a></p></div>${faq}`, authSideDefault()) };
     return { title: 'Sık sorulan sorular', html: `<div class="page-head"><div><h1>Sık sorulan sorular</h1><p>Ustaworld hakkında merak edilenler.</p></div></div>${faq}` };
+  };
+
+  /* ---------- KVKK aydınlatma metni ----------
+     Sunucunun gerçekten sakladığı verilerle birebir tutulmalı (server/App_Code/Schema.cs). */
+  const PRIVACY = [
+    ['Veri sorumlusu', 'Bu site, Ustaworld proje ekibi tarafından işletilen bir test yayınıdır. Veri sorumlusunun açık adı ve iletişim adresi resmî yayından önce bu bölüme eklenecektir.'],
+    ['Hangi verileri saklıyoruz', '<ul><li><b>Hesap:</b> ad soyad, kullanıcı adı, üniversite e-postası, öğrenci numarası (öğrenci e-postasından alınır), şehir, okul / bölüm, yazdıysan telefon, mezuniyet yılı ve tanıtım notu.</li><li><b>Güvenlik:</b> şifrenin geri çevrilemeyen özeti, oturum kaydı, giriş zamanların ve hatalı giriş sayısı.</li><li><b>İçerik:</b> gönderilerin, beğenilerin ve yüklediğin fotoğraflar. JPEG, PNG ve WebP fotoğraflardaki konum ve cihaz bilgisi yüklenmeden önce tarayıcında silinir.</li><li><b>Topluluk:</b> üyeliklerin, başvuruların, görevlerin, etkinlik kayıtların ve kayıt formuna yazdığın yanıtlar.</li></ul>'],
+    ['Neden işliyoruz', 'Hesabını açmak ve korumak, paylaşımlarını göstermek, topluluk başvurularını ve etkinlik kayıtlarını yürütmek için. Hukuki sebepler: üyelik ilişkisinin kurulması ve yürütülmesi ile hizmetin güvenliğine ilişkin meşru menfaat (KVKK m. 5/2-c ve f). Verilerin reklam amacıyla satılmaz.'],
+    ['Kimler görür', '<ul><li>Adın, kullanıcı adın, şehrin, bölümün ve paylaşımların, seçtiğin görünürlüğe göre diğer üyelere görünür.</li><li>Başvurduğun topluluğun lideri, moderatörleri ve danışman akademisyeni başvurunu öğrenci numaranla birlikte görür.</li><li>Etkinlik kayıt yanıtlarını yalnızca etkinliği düzenleyen toplulukların yetkilileri görür.</li></ul>'],
+    ['Nerede saklanır', 'Hesap ve içerik verileri barındırma hizmetimizin veritabanında tutulur. Fotoğraf yükleme açıldığında dosyalar Cloudflare R2 depolama hizmetinde tutulur; bu hizmetin sunucuları yurt dışında olabilir. Fotoğrafın adresini bilen herkes dosyayı açabilir.'],
+    ['Ne kadar saklanır', 'Verilerin hesabın açık kaldığı sürece saklanır. <b>Ayarlar › Hesabım</b> bölümünden hesabını sildiğinde hesap bilgilerin, gönderilerin, üyeliklerin ve etkinlik kayıtların veritabanından silinir; fotoğraflarının da depodan silinmesi istenir. Barındırma hizmetinin yedeklerinde bir süre daha kalabilir.'],
+    ['Çerezler ve tarayıcı deposu', 'Yalnızca oturumunu açık tutan zorunlu bir çerez kullanılır. Ayarların ve ekran verilerinin bir kopyası bu tarayıcıda saklanır. Reklam ya da izleme çerezi yoktur.'],
+    ['Hakların', 'KVKK’nın 11. maddesi uyarınca verilerinin işlenip işlenmediğini öğrenebilir, bilgi isteyebilir, düzeltilmesini ya da silinmesini talep edebilir ve işlemeye itiraz edebilirsin. Profil bilgilerini sitede değiştirebilir, hesabını istediğin an silebilirsin.'],
+    ['Kullanım kuralları', '<ul><li>Hesabını kendi adına ve kendi üniversite e-postanla aç.</li><li>Nefret söylemi, taciz, spam ve başkasına ait kişisel bilgi paylaşma.</li><li>Yalnızca paylaşma hakkın olan fotoğraf ve metinleri yükle.</li><li>Kurallara aykırı içerik ve hesaplar kaldırılabilir.</li></ul>']
+  ];
+  V.gizlilik = () => {
+    const body = `<section class="card card-pad stack about-sec">${PRIVACY.map(([h, t]) => `<div><h2 style="font-size:16px">${h}</h2>${t.startsWith('<ul>') ? t : `<p>${t}</p>`}</div>`).join('')}<p class="xs muted">Son güncelleme: 22 Aralık 2026</p></section>`;
+    const title = 'Kişisel verilerin korunması';
+    if (!window.Auth.isAuthed()) return { title, layout: 'bare', html: authShell(`<div class="stack" style="gap:6px"><h1>${title}</h1><p class="muted">Aydınlatma metni ve kullanım kuralları · <a class="link" href="#/kayit">Kayıt ekranına dön</a></p></div>${body}`, authSideDefault()) };
+    return { title, html: `<div class="page-head"><div><h1>${title}</h1><p>Aydınlatma metni ve kullanım kuralları.</p></div></div>${body}` };
   };
 
   V.notfound = () => ({ title: 'Bulunamadı', html: `<div class="card">${empty('compass', 'Sayfa bulunamadı', 'Aradığın içerik kaldırılmış ya da taşınmış olabilir.', '<a class="btn btn-primary" href="#/akis">Ana sayfaya dön</a>')}</div>` });
