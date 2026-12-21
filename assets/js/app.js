@@ -351,10 +351,46 @@
     if (cs.editId) {
       const p = state.posts.find((x) => x.id === cs.editId);
       if (!text && !cs.media.length && !p.event && !p.need) return toast('Gönderi boş olamaz.', 'info');
+      if (window.Sync.isServerPost(p) && window.Sync.active()) {
+        if (cs.media.some((m) => !m.key)) return toast('Düzenlerken yeni fotoğraf eklenemez; yeni fotoğrafları yeni gönderiyle paylaş.', 'info');
+        const f = { text, visibility: cs.visibility, location: cs.location.trim(), feeling: cs.feeling, media: cs.media.map((m) => m.key) };
+        busyModal(true);
+        return window.Sync.editPost(p, f).then((d) => { busyModal(false); if (!d.ok) return toast(d.error, 'info'); closeModal(); refresh(); toast('Gönderi güncellendi'); });
+      }
       Object.assign(p, { text, media: cs.media, visibility: cs.visibility, location: cs.location.trim(), feeling: cs.feeling, edited: true });
       closeModal(); refresh(); return toast('Gönderi güncellendi');
     }
     if (!cs.editId && cs.type === 'post' && cs.target && !K.canPostIn(C(cs.target))) return toast('Bu toplulukta yalnızca yönetici ve moderatörler paylaşım yapabilir.', 'info');
+    // Hesapla giriş yapılmışken kişisel gönderiler sunucuya kaydedilir ve herkes görür
+    if (cs.type === 'post' && !K.isBrand() && window.Sync.active()) {
+      const photos = cs.media.filter((m) => m.file || m.key);
+      if (photos.length !== cs.media.length) return toast('Örnek görseller paylaşılamaz; kendi fotoğrafını ekle.', 'info');
+      if (!text && !photos.length) return toast('Bir şeyler yaz ya da fotoğraf ekle.', 'info');
+      busyModal(true);
+      const sendPost = async () => {
+        // Fotoğraflar küçültülmeden, tek tek depoya yüklenir; anahtarları gönderiye eklenir
+        const keys = [];
+        for (let i = 0; i < photos.length; i++) {
+          const m = photos[i];
+          if (m.key) { keys.push(m.key); continue; }
+          if (photos.length > 1) toast(`Fotoğraf yükleniyor (${i + 1}/${photos.length})…`, 'info');
+          const u = await window.Sync.uploadPhoto(m.file);
+          if (!u.ok) return u;
+          m.key = u.key;                         // tekrar denenirse aynı fotoğraf yeniden yüklenmez
+          keys.push(u.key);
+        }
+        return window.Sync.createPost({ text, target: cs.target, visibility: cs.visibility, location: cs.location.trim(), feeling: cs.feeling, media: keys });
+      };
+      return sendPost().then((d) => {
+        busyModal(false);
+        if (!d.ok) return toast(d.error, 'info');
+        if (cs && cs.draftIndex != null) state.drafts.splice(cs.draftIndex, 1);
+        closeModal(); UI.feedFilter = 'tumu';
+        const r = parseHash();
+        if (['akis', 'topluluk', 'profil'].includes(r.name)) refresh(); else { save(); location.hash = '#/akis'; }
+        toast('Gönderin paylaşıldı');
+      });
+    }
     const post = { id: uid('p'), author: K.isBrand() ? { kind: 'page', id: K.BRAND_PAGE } : cs.type === 'post' ? { kind: 'user', id: state.me } : { kind: 'community', id: cs.target }, community: cs.target || null, ts: Date.now(), visibility: cs.visibility, type: cs.type, text, media: cs.media, location: cs.location.trim(), feeling: cs.feeling, likes: 0, liked: false, saved: false, shares: 0, comments: [] };
     if (cs.type === 'event') {
       const ev = cs.ev;
@@ -523,7 +559,7 @@
   A['cs-feel'] = (el) => { cs.feeling = cs.feeling === el.dataset.value ? '' : el.dataset.value; renderComposer(); };
   A['cs-remove-media'] = (el) => { cs.media.splice(+el.dataset.i, 1); renderComposer(); };
   A['cs-sample'] = () => { const pool = ['mountain', 'camp', 'forest', 'sea', 'coffee', 'music', 'bike', 'city']; cs.media.push({ scene: pool[Math.floor(Math.random() * pool.length)] }); renderComposer(); };
-  A['cs-draft'] = () => { if (!cs.text.trim() && !cs.media.length) return toast('Boş taslak kaydedilemez.', 'info'); const d = { ...cs }; delete d.draftIndex; state.drafts.unshift(JSON.parse(JSON.stringify(d))); save(); closeModal(); toast('Taslak kaydedildi'); };
+  A['cs-draft'] = () => { if (!cs.text.trim() && !cs.media.length) return toast('Boş taslak kaydedilemez.', 'info'); const d = { ...cs }; delete d.draftIndex; d.media = (d.media || []).filter((m) => !m.file); state.drafts.unshift(JSON.parse(JSON.stringify(d))); save(); closeModal(); toast('Taslak kaydedildi'); };
   A['cs-load-draft'] = () => { cs = { ...JSON.parse(JSON.stringify(state.drafts[0])), draftIndex: 0 }; if (!allowedTypes().includes(cs.type)) cs.type = 'post'; renderComposer(); };
 
   // Beğenenler: örnek veride beğenen listesi tutulmadığı için gönderiye göre sabit bir sırayla üyelerden seçilir
@@ -542,14 +578,22 @@
       foot: '<button class="btn btn-primary" data-action="close-modal">Kapat</button>'
     });
   };
-  A.like = (el) => { const p = post(el.dataset.id); p.liked = !p.liked; p.likes += p.liked ? 1 : -1; rerenderPost(p.id); };
+  A.like = (el) => {
+    const p = post(el.dataset.id); p.liked = !p.liked; p.likes += p.liked ? 1 : -1; rerenderPost(p.id);
+    // Sunucudaki gönderi: beğeni herkes için kaydedilir; olmazsa geri alınır
+    if (window.Sync.isServerPost(p) && window.Sync.active()) window.Sync.like(p, p.liked).then((d) => { if (!d.ok) { p.liked = !p.liked; p.likes += p.liked ? 1 : -1; toast(d.error, 'info'); } rerenderPost(p.id); });
+  };
   A.save = (el) => { const p = post(el.dataset.id); p.saved = !p.saved; rerenderPost(p.id); toast(p.saved ? 'Kaydedilenlere eklendi' : 'Kaydedilenlerden çıkarıldı'); };
   A.share = (el) => { const p = post(el.dataset.id); p.shares++; copy(location.href.split('#')[0] + '#/akis'); rerenderPost(p.id); toast('Gönderi bağlantısı kopyalandı'); };
   A['copy-link'] = (el) => { copy(location.href.split('#')[0] + (el.dataset.href || '#/akis')); toast('Bağlantı kopyalandı'); };
   A['hide-post'] = (el) => { state.hiddenPosts.push(el.dataset.id); rerenderPost(el.dataset.id); };
   A['unhide-post'] = (el) => { state.hiddenPosts = state.hiddenPosts.filter((x) => x !== el.dataset.id); rerenderPost(el.dataset.id); };
   A['edit-post'] = (el) => openComposer({ editId: el.dataset.id });
-  A['delete-post'] = (el) => confirmModal({ title: 'Gönderiyi sil', text: 'Bu gönderi kalıcı olarak silinecek. Bu işlem geri alınamaz.', ok: 'Sil', danger: true, onOk: () => { state.posts = state.posts.filter((p) => p.id !== el.dataset.id); refresh(); toast('Gönderi silindi'); } });
+  A['delete-post'] = (el) => confirmModal({ title: 'Gönderiyi sil', text: 'Bu gönderi kalıcı olarak silinecek. Bu işlem geri alınamaz.', ok: 'Sil', danger: true, onOk: async () => {
+    const p = post(el.dataset.id);
+    if (p && window.Sync.isServerPost(p) && window.Sync.active()) { const d = await window.Sync.deletePost(p); if (!d.ok) return toast(d.error, 'info'); }
+    state.posts = state.posts.filter((x) => x.id !== el.dataset.id); refresh(); toast('Gönderi silindi');
+  } });
   A['comm-settings'] = (el) => { if (!K.isAdmin() || !K.MANAGED.includes(el.dataset.id)) return; UI.adminComm = el.dataset.id; location.hash = '#/yonetim?tab=ayarlar'; };
   A['mod-remove-post'] = (el) => confirmModal({ title: 'Gönderiyi kaldır', text: 'Gönderi topluluktan kalıcı olarak kaldırılacak ve paylaşan kişiye bildirim gidecek. İşlem denetim kayıtlarına eklenir.', ok: 'Gönderiyi kaldır', danger: true, onOk: () => { const p = state.posts.find((x) => x.id === el.dataset.id); if (!p || !p.community || !K.manages(p.community)) return; const who = entity(p.author)?.name || 'Bir üye'; state.posts = state.posts.filter((x) => x !== p); state.audit.push({ ts: Date.now(), who: state.me, text: `${who} kişisinin gönderisi kaldırıldı (${C(p.community).name})` }); refresh(); toast('Gönderi kaldırıldı'); } });
   let reportShot = '';
@@ -582,13 +626,28 @@
   A['story-mute'] = (el) => { const s = state.stories.find((x) => x.id === el.dataset.id); if (!s || !sv) return; s.muted = !s.muted; save(); toast(s.muted ? 'Hikâye sessize alındı; listenin sonunda gösterilecek' : 'Sessiz kaldırıldı'); renderStory(); };
   A['story-hide'] = (el) => { const s = state.stories.find((x) => x.id === el.dataset.id); if (!s) return; s.hidden = true; save(); closeStory(); toast('Bu topluluğun hikâyeleri gizlendi'); };
 
-  A.join = (el) => { const c = C(el.dataset.id); if (c.type === 'Herkese açık') { c.joined = true; c.members++; toast(`${c.name} topluluğuna katıldın`); } else { c.requested = true; toast('Katılma isteğin yöneticiye iletildi'); } refresh(); };
-  A['cancel-request'] = (el) => { C(el.dataset.id).requested = false; refresh(); toast('İstek geri çekildi'); };
-  A.leave = (el) => { const c = C(el.dataset.id); confirmModal({ title: 'Topluluktan ayrıl', text: `<b>${esc(c.name)}</b> topluluğundan ayrılmak istediğine emin misin? Gönderileri artık akışında görmeyeceksin.`, ok: 'Ayrıl', danger: true, onOk: () => { c.joined = false; c.members--; refresh(); toast('Gruptan ayrıldın'); } }); };
+  A.join = (el) => {
+    const c = C(el.dataset.id);
+    if (window.Sync.onCommunity(c.id)) return window.Sync.join(c.id).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast(c.joined ? `${c.name} topluluğuna katıldın` : 'Katılma isteğin yöneticiye iletildi'); });
+    joinLocal(c);
+  };
+  const joinLocal = (c) => { if (c.type === 'Herkese açık') { c.joined = true; c.members++; toast(`${c.name} topluluğuna katıldın`); } else { c.requested = true; toast('Katılma isteğin yöneticiye iletildi'); } refresh(); };
+  A['cancel-request'] = (el) => {
+    if (window.Sync.onCommunity(el.dataset.id)) return window.Sync.leave(el.dataset.id).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast('İstek geri çekildi'); });
+    C(el.dataset.id).requested = false; refresh(); toast('İstek geri çekildi');
+  };
+  A.leave = (el) => { const c = C(el.dataset.id); confirmModal({ title: 'Topluluktan ayrıl', text: `<b>${esc(c.name)}</b> topluluğundan ayrılmak istediğine emin misin? Gönderileri artık akışında görmeyeceksin.`, ok: 'Ayrıl', danger: true, onOk: async () => {
+    if (window.Sync.onCommunity(c.id)) { const d = await window.Sync.leave(c.id); if (!d.ok) return toast(d.error, 'info'); }
+    else { c.joined = false; c.members--; }
+    refresh(); toast('Gruptan ayrıldın');
+  } }); };
   A['follow-page'] = (el) => { const p = P(el.dataset.id); p.following = !p.following; p.followers += p.following ? 1 : -1; refresh(); toast(p.following ? `${p.name} takip ediliyor` : 'Takipten çıkıldı'); };
   A.rsvp = (el) => {
     const e = E(el.dataset.id); if (!e) return;
-    if (el.dataset.kind !== 'going') { e.interested = !e.interested; toast(e.interested ? 'İlgilendiğin etkinliklere eklendi' : 'İlgi kaldırıldı'); return refresh(); }
+    if (el.dataset.kind !== 'going') {
+      if (window.Sync.onEvent(e.id) && !e.attending) return window.Sync.rsvp(e.id, e.interested ? '' : 'interested').then((d) => { if (!d.ok) return toast(d.error, 'info'); toast(e.interested ? 'İlgilendiğin etkinliklere eklendi' : 'İlgi kaldırıldı'); refresh(); });
+      e.interested = !e.interested; toast(e.interested ? 'İlgilendiğin etkinliklere eklendi' : 'İlgi kaldırıldı'); return refresh();
+    }
     if (e.start < Date.now()) return toast('Etkinlik tamamlandı', 'info');
     if (!e.attending && !K.myRequest(e) && !K.canJoinEvent(e)) return toast(`Bu etkinlik yalnızca ${e.communities.map((id) => C(id)?.name).filter(Boolean).join(' ve ')} üyelerine açık`, 'info');
     const req = K.myRequest(e);
@@ -606,6 +665,7 @@
       return toast('Katılım isteğin gönderildi · topluluk onaylayınca kesinleşecek');
     }
     if (!e.attending && full) return toast('Kontenjan dolu', 'info');
+    if (window.Sync.onEvent(e.id)) return window.Sync.rsvp(e.id, e.attending ? '' : 'going').then((d) => { if (!d.ok) return toast(d.error, 'info'); toast(e.attending ? 'Katılımın kaydedildi · 1 gün önce hatırlatılacak' : 'Katılım iptal edildi'); refresh(); });
     e.attending = !e.attending; e.going = Math.max(0, e.going + (e.attending ? 1 : -1));
     if (e.attending) e.interested = false;
     else if (req) e.responses = e.responses.filter((x) => x !== req);   // iptal edilen onaylı istek: yeniden istenebilir
@@ -1551,6 +1611,7 @@
     });
     if (first) first.focus();
   }
+  const busyModal = (on) => { const b = els.modal.querySelector('.btn-primary'); if (b) { b.disabled = on; b.toggleAttribute('aria-busy', on); } };
   const busy = (f, on) => { const b = f.querySelector('button.btn-primary'); if (b) { b.disabled = on; b.toggleAttribute('aria-busy', on); } };
   F.login = async (f) => {
     const alert = $('#lg-alert');
@@ -1820,8 +1881,16 @@
       if (!IMG_TYPES.includes(file.type)) { toast(`${safeName(file.name)}: yalnızca fotoğraf yüklenebilir`, 'info'); continue; }
       if (file.size > 15 * 1024 * 1024) { toast(`${safeName(file.name)} 15 MB sınırını aşıyor`, 'info'); continue; }
       try {
-        const src = file.type !== 'image/gif' ? await cleanImage(file) : await readURL(file);
-        cs?.media.push({ src, alt: safeName(file.name).replace(/\.[a-z0-9]+$/i, '') });
+        const alt = safeName(file.name).replace(/\.[a-z0-9]+$/i, '');
+        if (window.Sync.active() && !K.isBrand()) {
+          // Hesapla: fotoğraf küçültülmez; yalnızca konum vb. gizli bilgiler silinir, paylaşınca depoya yüklenir
+          if (file.type === 'image/avif') { toast(`${safeName(file.name)}: AVIF desteklenmiyor; JPG ya da PNG seç`, 'info'); continue; }
+          const blob = await window.Sync.cleanPhoto(file);
+          cs?.media.push({ file: blob, src: URL.createObjectURL(blob), alt });
+        } else {
+          const src = file.type !== 'image/gif' ? await cleanImage(file) : await readURL(file);
+          cs?.media.push({ src, alt });
+        }
       } catch (e) { toast(`${safeName(file.name)} okunamadı`, 'info'); }
     }
     if (cs) renderComposer();
@@ -1971,6 +2040,7 @@
   applyTheme();
   hydrateIcons();
   render();
+  window.Sync.load(true);   // hesapla girişte sunucudaki gönderi, üyelik ve katılımları getir
   const flashMsg = window.Auth.takeFlash();
   if (flashMsg) toast(flashMsg);
 })();

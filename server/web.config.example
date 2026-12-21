@@ -7,6 +7,15 @@
   httpErrors ve compilation tempDirectory satırları hostingin kendi web.config dosyasından alındı.
 -->
 <configuration>
+  <!-- Fotoğraf deposu (Cloudflare R2). Anahtarlar yalnızca burada durur; tarayıcıya gönderilmez.
+       Boş bırakılırsa fotoğraf yükleme kapalı kalır, sitenin geri kalanı çalışır. -->
+  <appSettings>
+    <add key="R2AccountId" value="" />
+    <add key="R2Bucket" value="ustaworld-foto" />
+    <add key="R2AccessKeyId" value="" />
+    <add key="R2SecretAccessKey" value="" />
+    <add key="R2PublicBase" value="" />
+  </appSettings>
   <connectionStrings>
     <add name="UstaworldDb"
          connectionString="Data Source=94.73.144.17;Initial Catalog=u1743210_db3DF;User Id=u1743210_user3DF;Password=SIFRE_BURAYA;Connect Timeout=15;"
@@ -21,7 +30,7 @@
     <httpProtocol>
       <customHeaders>
         <remove name="X-Powered-By" />
-        <add name="Content-Security-Policy" value="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types baglanti" />
+        <add name="Content-Security-Policy" value="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.r2.dev; media-src 'self' data: blob:; connect-src 'self' https://*.r2.cloudflarestorage.com; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types baglanti" />
         <add name="X-Content-Type-Options" value="nosniff" />
         <add name="X-Frame-Options" value="DENY" />
         <add name="Referrer-Policy" value="no-referrer" />

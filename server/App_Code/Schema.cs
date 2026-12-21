@@ -50,6 +50,66 @@ BEGIN
   );
   CREATE INDEX IX_Sessions_UserId ON dbo.Sessions (UserId);
   CREATE INDEX IX_Sessions_ExpiresAt ON dbo.Sessions (ExpiresAt);
+END;
+IF OBJECT_ID(N'dbo.Posts', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.Posts (
+    Id         INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_Posts PRIMARY KEY,
+    UserId     INT            NOT NULL CONSTRAINT FK_Posts_Users REFERENCES dbo.Users (Id) ON DELETE CASCADE,
+    Community  VARCHAR(40)    NOT NULL CONSTRAINT DF_Posts_Community DEFAULT '',
+    Visibility NVARCHAR(20)   NOT NULL,
+    Text       NVARCHAR(2000) NOT NULL,
+    Location   NVARCHAR(80)   NOT NULL CONSTRAINT DF_Posts_Location DEFAULT N'',
+    Feeling    NVARCHAR(40)   NOT NULL CONSTRAINT DF_Posts_Feeling DEFAULT N'',
+    CreatedAt  DATETIME2      NOT NULL CONSTRAINT DF_Posts_CreatedAt DEFAULT SYSUTCDATETIME(),
+    EditedAt   DATETIME2      NULL
+  );
+  CREATE INDEX IX_Posts_CreatedAt ON dbo.Posts (CreatedAt DESC);
+  CREATE INDEX IX_Posts_UserId ON dbo.Posts (UserId);
+END;
+IF OBJECT_ID(N'dbo.PostLikes', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.PostLikes (
+    PostId    INT       NOT NULL CONSTRAINT FK_PostLikes_Posts REFERENCES dbo.Posts (Id) ON DELETE CASCADE,
+    UserId    INT       NOT NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_PostLikes_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_PostLikes PRIMARY KEY (PostId, UserId)
+  );
+END;
+IF OBJECT_ID(N'dbo.Memberships', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.Memberships (
+    UserId    INT         NOT NULL CONSTRAINT FK_Memberships_Users REFERENCES dbo.Users (Id) ON DELETE CASCADE,
+    Community VARCHAR(40) NOT NULL,
+    Status    VARCHAR(10) NOT NULL,
+    CreatedAt DATETIME2   NOT NULL CONSTRAINT DF_Memberships_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_Memberships PRIMARY KEY (UserId, Community)
+  );
+  CREATE INDEX IX_Memberships_Community ON dbo.Memberships (Community, Status);
+END;
+IF OBJECT_ID(N'dbo.EventRsvps', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.EventRsvps (
+    UserId    INT         NOT NULL CONSTRAINT FK_EventRsvps_Users REFERENCES dbo.Users (Id) ON DELETE CASCADE,
+    EventId   VARCHAR(24) NOT NULL,
+    Status    VARCHAR(10) NOT NULL,
+    CreatedAt DATETIME2   NOT NULL CONSTRAINT DF_EventRsvps_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_EventRsvps PRIMARY KEY (UserId, EventId)
+  );
+  CREATE INDEX IX_EventRsvps_EventId ON dbo.EventRsvps (EventId, Status);
+END;
+IF COL_LENGTH(N'dbo.Posts', N'Media') IS NULL
+  ALTER TABLE dbo.Posts ADD Media NVARCHAR(1000) NOT NULL CONSTRAINT DF_Posts_Media DEFAULT N'';
+IF OBJECT_ID(N'dbo.Uploads', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.Uploads (
+    ObjectKey VARCHAR(100) NOT NULL CONSTRAINT PK_Uploads PRIMARY KEY,
+    UserId    INT          NOT NULL,
+    Size      BIGINT       NOT NULL,
+    PostId    INT          NULL,
+    CreatedAt DATETIME2    NOT NULL CONSTRAINT DF_Uploads_CreatedAt DEFAULT SYSUTCDATETIME()
+  );
+  CREATE INDEX IX_Uploads_UserId ON dbo.Uploads (UserId, CreatedAt);
 END;";
 
     public static void Ensure()

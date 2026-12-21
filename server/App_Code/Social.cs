@@ -1,0 +1,455 @@
+﻿// Ustaworld · paylaşılan içerik: gönderiler, beğeniler, topluluk üyeliği, etkinlik katılımı
+// Her istek oturum ister; kimin neyi görebileceği ve değiştirebileceği burada, sunucuda denetlenir.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.SqlClient;
+using System.Text.RegularExpressions;
+using System.Web;
+
+public static class Social
+{
+    private const int FeedSize = 150;
+    private const int PostsPerHour = 30;
+    private static readonly Regex RxEvent = new Regex("^[a-z0-9]{1,24}$");
+    private const int MaxPhotos = 6;
+    private const long MaxPhotoBytes = 15L * 1024 * 1024;          // fotoğraflar küçültülmeden saklanır
+    private const int UploadsPerDay = 60;
+    private const long StorageLimit = 9500L * 1024 * 1024;         // R2 ücretsiz 10 GB'ın altında kal
+    private static readonly Dictionary<string, string> PhotoTypes = new Dictionary<string, string>
+    {
+        { "image/jpeg", "jpg" }, { "image/png", "png" }, { "image/webp", "webp" }, { "image/gif", "gif" }
+    };
+
+    // Topluluk kataloğu (assets/js/data.js ile aynı). Herkese açık olanlara doğrudan katılınır,
+    // diğerlerinde istek yöneticinin onayını bekler.
+    private static readonly Dictionary<string, bool> Communities = new Dictionary<string, bool>
+    {
+        { "doga", true }, { "kodkahve", true }, { "bisiklet", true }, { "muzik", true },
+        { "foto", false }, { "gonullu", false }
+    };
+    private static readonly string[] Visibilities = { "Herkese açık", "Topluluk üyeleri", "Arkadaşlar", "Sadece ben" };
+
+    // Kullanıcının görebildiği gönderiler. "Arkadaşlar" ilişkisi henüz sunucuda olmadığı için şimdilik yalnızca yazar görür.
+    private const string VisibleSql =
+        "p.UserId = @me OR p.Visibility = N'Herkese açık' OR (p.Visibility = N'Topluluk üyeleri' AND EXISTS " +
+        "(SELECT 1 FROM dbo.Memberships m WHERE m.UserId = @me AND m.Community = p.Community AND m.Status = 'member'))";
+
+    private static Dictionary<string, object> Ok()
+    {
+        Dictionary<string, object> d = new Dictionary<string, object>();
+        d["ok"] = true;
+        return d;
+    }
+
+    /* ---------- okuma: akış + üyelik + katılım ---------- */
+    public static object State(HttpContext ctx, SqlConnection conn)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        Dictionary<string, object> r = Ok();
+        r["me"] = me;
+        r["posts"] = Posts(conn, me, 0);
+
+        Dictionary<string, object> mine = new Dictionary<string, object>();
+        Dictionary<string, object> counts = new Dictionary<string, object>();
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT Community, SUM(CASE WHEN Status = 'member' THEN 1 ELSE 0 END), MAX(CASE WHEN UserId = @me THEN Status END) " +
+            "FROM dbo.Memberships GROUP BY Community", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            using (SqlDataReader rd = cmd.ExecuteReader())
+                while (rd.Read())
+                {
+                    counts[rd.GetString(0)] = rd.GetInt32(1);
+                    if (!rd.IsDBNull(2)) mine[rd.GetString(0)] = rd.GetString(2);
+                }
+        }
+        r["memberships"] = mine;
+        r["memberCounts"] = counts;
+
+        Dictionary<string, object> rsvp = new Dictionary<string, object>();
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT EventId, SUM(CASE WHEN Status = 'going' THEN 1 ELSE 0 END), SUM(CASE WHEN Status = 'interested' THEN 1 ELSE 0 END), " +
+            "MAX(CASE WHEN UserId = @me THEN Status END) FROM dbo.EventRsvps GROUP BY EventId", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            using (SqlDataReader rd = cmd.ExecuteReader())
+                while (rd.Read())
+                {
+                    Dictionary<string, object> e = new Dictionary<string, object>();
+                    e["going"] = rd.GetInt32(1);
+                    e["interested"] = rd.GetInt32(2);
+                    e["mine"] = rd.IsDBNull(3) ? "" : rd.GetString(3);
+                    rsvp[rd.GetString(0)] = e;
+                }
+        }
+        r["rsvp"] = rsvp;
+        return r;
+    }
+
+    // onlyId > 0 ise yalnızca o gönderi (görünürse) döner
+    private static List<object> Posts(SqlConnection conn, int me, int onlyId)
+    {
+        List<object> list = new List<object>();
+        string sql =
+            "SELECT TOP (" + FeedSize + ") p.Id, p.UserId, u.Username, u.Name, u.City, u.Dept, p.Community, p.Visibility, p.Text, p.Location, p.Feeling, " +
+            "p.CreatedAt, p.EditedAt, (SELECT COUNT(*) FROM dbo.PostLikes l WHERE l.PostId = p.Id), " +
+            "CASE WHEN EXISTS (SELECT 1 FROM dbo.PostLikes l WHERE l.PostId = p.Id AND l.UserId = @me) THEN 1 ELSE 0 END, p.Media " +
+            "FROM dbo.Posts p JOIN dbo.Users u ON u.Id = p.UserId WHERE (" + VisibleSql + ")" +
+            (onlyId > 0 ? " AND p.Id = @id" : "") + " ORDER BY p.CreatedAt DESC";
+        using (SqlCommand cmd = new SqlCommand(sql, conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            if (onlyId > 0) cmd.Parameters.AddWithValue("@id", onlyId);
+            using (SqlDataReader rd = cmd.ExecuteReader())
+                while (rd.Read())
+                {
+                    Dictionary<string, object> p = new Dictionary<string, object>();
+                    p["id"] = rd.GetInt32(0); p["userId"] = rd.GetInt32(1); p["username"] = rd.GetString(2); p["name"] = rd.GetString(3);
+                    p["city"] = rd.GetString(4); p["dept"] = rd.GetString(5); p["community"] = rd.GetString(6); p["visibility"] = rd.GetString(7);
+                    p["text"] = rd.GetString(8); p["location"] = rd.GetString(9); p["feeling"] = rd.GetString(10);
+                    p["ts"] = Api.Ms(rd.GetDateTime(11)); p["edited"] = !rd.IsDBNull(12);
+                    p["likes"] = rd.GetInt32(13); p["liked"] = rd.GetInt32(14) == 1;
+                    List<object> media = new List<object>();
+                    foreach (string key in SplitMedia(rd.GetString(15))) { Dictionary<string, object> m = new Dictionary<string, object>(); m["key"] = key; m["src"] = R2.PublicUrl(key); media.Add(m); }
+                    p["media"] = media;
+                    list.Add(p);
+                }
+        }
+        return list;
+    }
+
+    private static object OnePost(SqlConnection conn, int me, int id)
+    {
+        List<object> l = Posts(conn, me, id);
+        if (l.Count == 0) throw new ApiException(404, Api.Err("Gönderi bulunamadı."));
+        Dictionary<string, object> r = Ok();
+        r["post"] = l[0];
+        return r;
+    }
+
+    private static bool IsMember(SqlConnection conn, int me, string community)
+    {
+        using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Memberships WHERE UserId = @me AND Community = @c AND Status = 'member'", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = community;
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
+    }
+
+    private static int PostId(Dictionary<string, object> d)
+    {
+        int id;
+        if (!int.TryParse(Api.Str(d, "id"), out id) || id <= 0) throw new ApiException(400, Api.Err("Geçersiz gönderi."));
+        return id;
+    }
+
+    private static string[] SplitMedia(string s) { return s.Length == 0 ? new string[0] : s.Split('|'); }
+
+    // İstekteki fotoğraf anahtarları (yalnızca metin dizisi, en fazla MaxPhotos)
+    private static List<string> MediaKeys(Dictionary<string, object> d)
+    {
+        List<string> keys = new List<string>();
+        object v;
+        if (!d.TryGetValue("media", out v) || v == null) return keys;
+        IEnumerable list = v as IEnumerable;
+        if (list == null || v is string) throw new ApiException(400, Api.Err("Geçersiz fotoğraf listesi."));
+        foreach (object o in list)
+        {
+            string k = o as string;
+            if (k == null || k.Length > 100) throw new ApiException(400, Api.Err("Geçersiz fotoğraf."));
+            if (!keys.Contains(k)) keys.Add(k);
+        }
+        if (keys.Count > MaxPhotos) throw new ApiException(400, Api.Err("Bir gönderiye en fazla " + MaxPhotos + " fotoğraf eklenebilir."));
+        return keys;
+    }
+
+    private static void ReadPostFields(Dictionary<string, object> d, bool hasMedia, out string text, out string vis, out string location, out string feeling)
+    {
+        text = Api.Clean(Api.Str(d, "text"), 2100);
+        if (text.Length == 0 && !hasMedia) throw new ApiException(400, Api.Err("Gönderi boş olamaz."));
+        if (text.Length > 2000) throw new ApiException(400, Api.Err("Gönderi en fazla 2000 karakter olabilir."));
+        vis = Api.Str(d, "visibility");
+        if (Array.IndexOf(Visibilities, vis) < 0) vis = "Herkese açık";
+        location = Api.Clean(Api.Str(d, "location"), 80);
+        feeling = Api.Clean(Api.Str(d, "feeling"), 40);
+    }
+
+    /* ---------- gönderi ---------- */
+    public static object CreatePost(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        List<string> media = MediaKeys(d);
+        string text, vis, location, feeling;
+        ReadPostFields(d, media.Count > 0, out text, out vis, out location, out feeling);
+        // Fotoğraflar bu kullanıcının yüklediği ve henüz hiçbir gönderide kullanılmamış dosyalar olmalı
+        foreach (string k in media)
+        {
+            using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Uploads WHERE ObjectKey = @k AND UserId = @me AND PostId IS NULL", conn))
+            {
+                cmd.Parameters.Add("@k", SqlDbType.VarChar, 100).Value = k;
+                cmd.Parameters.AddWithValue("@me", me);
+                if (Convert.ToInt32(cmd.ExecuteScalar()) == 0) throw new ApiException(400, Api.Err("Fotoğraf bulunamadı; yeniden eklemeyi dene."));
+            }
+        }
+        string community = Api.Str(d, "community");
+        if (community.Length > 0)
+        {
+            if (!Communities.ContainsKey(community)) throw new ApiException(400, Api.Err("Topluluk bulunamadı."));
+            if (!IsMember(conn, me, community)) throw new ApiException(403, Api.Err("Bu toplulukta paylaşım yapmak için önce üye olmalısın."));
+        }
+        else if (vis == "Topluluk üyeleri") vis = "Herkese açık";
+
+        using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Posts WHERE UserId = @me AND CreatedAt > DATEADD(HOUR, -1, SYSUTCDATETIME())", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            if (Convert.ToInt32(cmd.ExecuteScalar()) >= PostsPerHour) throw new ApiException(429, Api.Err("Bir saatte en fazla " + PostsPerHour + " gönderi paylaşabilirsin. Biraz sonra tekrar dene."));
+        }
+        int id;
+        using (SqlCommand cmd = new SqlCommand(
+            "INSERT INTO dbo.Posts (UserId, Community, Visibility, Text, Location, Feeling, Media) OUTPUT INSERTED.Id VALUES (@me, @c, @v, @t, @l, @f, @m)", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = community;
+            cmd.Parameters.Add("@v", SqlDbType.NVarChar, 20).Value = vis;
+            cmd.Parameters.Add("@t", SqlDbType.NVarChar, 2000).Value = text;
+            cmd.Parameters.Add("@l", SqlDbType.NVarChar, 80).Value = location;
+            cmd.Parameters.Add("@f", SqlDbType.NVarChar, 40).Value = feeling;
+            cmd.Parameters.Add("@m", SqlDbType.NVarChar, 1000).Value = string.Join("|", media);
+            id = Convert.ToInt32(cmd.ExecuteScalar());
+        }
+        foreach (string k in media)
+        {
+            using (SqlCommand cmd = new SqlCommand("UPDATE dbo.Uploads SET PostId = @id WHERE ObjectKey = @k", conn))
+            {
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.Parameters.Add("@k", SqlDbType.VarChar, 100).Value = k;
+                cmd.ExecuteNonQuery();
+            }
+        }
+        return OnePost(conn, me, id);
+    }
+
+    public static object EditPost(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        int id = PostId(d);
+        // Düzenlemede fotoğraf yalnızca çıkarılabilir; yeni fotoğraf yeni gönderiyle paylaşılır
+        List<string> current = new List<string>(SplitMedia(MediaOf(conn, me, id)));
+        List<string> media = MediaKeys(d);
+        foreach (string k in media) if (!current.Contains(k)) throw new ApiException(400, Api.Err("Düzenlerken yeni fotoğraf eklenemez; yeni gönderi paylaş."));
+        string text, vis, location, feeling;
+        ReadPostFields(d, media.Count > 0, out text, out vis, out location, out feeling);
+        using (SqlCommand cmd = new SqlCommand(
+            "UPDATE dbo.Posts SET Media = @m, Text = @t, Visibility = CASE WHEN Community = '' AND @v = N'Topluluk üyeleri' THEN N'Herkese açık' ELSE @v END, " +
+            "Location = @l, Feeling = @f, EditedAt = SYSUTCDATETIME() WHERE Id = @id AND UserId = @me", conn))
+        {
+            cmd.Parameters.Add("@m", SqlDbType.NVarChar, 1000).Value = string.Join("|", media);
+            cmd.Parameters.Add("@t", SqlDbType.NVarChar, 2000).Value = text;
+            cmd.Parameters.Add("@v", SqlDbType.NVarChar, 20).Value = vis;
+            cmd.Parameters.Add("@l", SqlDbType.NVarChar, 80).Value = location;
+            cmd.Parameters.Add("@f", SqlDbType.NVarChar, 40).Value = feeling;
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@me", me);
+            if (cmd.ExecuteNonQuery() == 0) throw new ApiException(403, Api.Err("Yalnızca kendi gönderini düzenleyebilirsin."));
+        }
+        foreach (string k in current) if (!media.Contains(k)) RemoveUpload(conn, k);
+        return OnePost(conn, me, id);
+    }
+
+    public static object DeletePost(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        int id = PostId(d);
+        string[] media = SplitMedia(MediaOf(conn, me, id));
+        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Posts WHERE Id = @id AND UserId = @me", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@me", me);
+            if (cmd.ExecuteNonQuery() == 0) throw new ApiException(403, Api.Err("Yalnızca kendi gönderini silebilirsin."));
+        }
+        foreach (string k in media) RemoveUpload(conn, k);
+        return Ok();
+    }
+
+    // Kendi gönderisinin fotoğraf listesi; gönderi yoksa ya da başkasınınsa 403
+    private static string MediaOf(SqlConnection conn, int me, int id)
+    {
+        using (SqlCommand cmd = new SqlCommand("SELECT Media FROM dbo.Posts WHERE Id = @id AND UserId = @me", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@me", me);
+            object v = cmd.ExecuteScalar();
+            if (v == null) throw new ApiException(403, Api.Err("Yalnızca kendi gönderini değiştirebilirsin."));
+            return (string)v;
+        }
+    }
+
+    private static void RemoveUpload(SqlConnection conn, string key)
+    {
+        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Uploads WHERE ObjectKey = @k", conn))
+        {
+            cmd.Parameters.Add("@k", SqlDbType.VarChar, 100).Value = key;
+            cmd.ExecuteNonQuery();
+        }
+        R2.TryDelete(key);
+    }
+
+    /* ---------- fotoğraf yükleme izni ---------- */
+    public static object UploadUrl(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        if (!R2.Configured) throw new ApiException(503, Api.Err("Fotoğraf yükleme henüz ayarlanmadı."));
+        string type = Api.Str(d, "type");
+        string ext;
+        if (!PhotoTypes.TryGetValue(type, out ext)) throw new ApiException(400, Api.Err("Yalnızca JPG, PNG, WebP ya da GIF yüklenebilir."));
+        long size;
+        if (!long.TryParse(Api.Str(d, "size"), out size) || size <= 0) throw new ApiException(400, Api.Err("Geçersiz dosya."));
+        if (size > MaxPhotoBytes) throw new ApiException(413, Api.Err("Fotoğraf 15 MB sınırını aşıyor."));
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT (SELECT COUNT(*) FROM dbo.Uploads WHERE UserId = @me AND CreatedAt > DATEADD(DAY, -1, SYSUTCDATETIME())), " +
+            "(SELECT ISNULL(SUM(Size), 0) FROM dbo.Uploads)", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            using (SqlDataReader rd = cmd.ExecuteReader())
+            {
+                rd.Read();
+                if (rd.GetInt32(0) >= UploadsPerDay) throw new ApiException(429, Api.Err("Bir günde en fazla " + UploadsPerDay + " fotoğraf yükleyebilirsin."));
+                if (rd.GetInt64(1) + size > StorageLimit) throw new ApiException(507, Api.Err("Fotoğraf deposu doldu. Site yöneticisine haber ver."));
+            }
+        }
+        string key = "p/" + me + "/" + DateTime.UtcNow.ToString("yyyyMM") + "/" + Passwords.NewToken() + "." + ext;
+        using (SqlCommand cmd = new SqlCommand("INSERT INTO dbo.Uploads (ObjectKey, UserId, Size) VALUES (@k, @me, @s)", conn))
+        {
+            cmd.Parameters.Add("@k", SqlDbType.VarChar, 100).Value = key;
+            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.AddWithValue("@s", size);
+            cmd.ExecuteNonQuery();
+        }
+        Dictionary<string, object> r = Ok();
+        r["key"] = key;
+        r["url"] = R2.PresignPut(key, type, size);
+        r["src"] = R2.PublicUrl(key);
+        return r;
+    }
+
+    public static object Like(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        int id = PostId(d);
+        bool like = Api.Bool(d, "like");
+        // Yalnızca görebildiği gönderi beğenilebilir
+        using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Posts p WHERE p.Id = @id AND (" + VisibleSql + ")", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@me", me);
+            if (Convert.ToInt32(cmd.ExecuteScalar()) == 0) throw new ApiException(404, Api.Err("Gönderi bulunamadı."));
+        }
+        using (SqlCommand cmd = new SqlCommand(like
+            ? "IF NOT EXISTS (SELECT 1 FROM dbo.PostLikes WHERE PostId = @id AND UserId = @me) INSERT INTO dbo.PostLikes (PostId, UserId) VALUES (@id, @me)"
+            : "DELETE FROM dbo.PostLikes WHERE PostId = @id AND UserId = @me", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@me", me);
+            try { cmd.ExecuteNonQuery(); }
+            catch (SqlException ex) { if (ex.Number != 2627) throw; }   // aynı anda iki istek: zaten beğenilmiş
+        }
+        return OnePost(conn, me, id);
+    }
+
+    /* ---------- topluluk üyeliği ---------- */
+    private static string CommunityOf(Dictionary<string, object> d)
+    {
+        string c = Api.Str(d, "community");
+        if (!Communities.ContainsKey(c)) throw new ApiException(400, Api.Err("Topluluk bulunamadı."));
+        return c;
+    }
+
+    private static object MembershipResult(SqlConnection conn, int me, string c)
+    {
+        Dictionary<string, object> r = Ok();
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT (SELECT COUNT(*) FROM dbo.Memberships WHERE Community = @c AND Status = 'member'), " +
+            "(SELECT Status FROM dbo.Memberships WHERE Community = @c AND UserId = @me)", conn))
+        {
+            cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;
+            cmd.Parameters.AddWithValue("@me", me);
+            using (SqlDataReader rd = cmd.ExecuteReader())
+            {
+                rd.Read();
+                r["count"] = rd.GetInt32(0);
+                r["status"] = rd.IsDBNull(1) ? "" : rd.GetString(1);
+            }
+        }
+        r["community"] = c;
+        return r;
+    }
+
+    public static object Join(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        string c = CommunityOf(d);
+        string status = Communities[c] ? "member" : "pending";
+        using (SqlCommand cmd = new SqlCommand(
+            "IF NOT EXISTS (SELECT 1 FROM dbo.Memberships WHERE UserId = @me AND Community = @c) " +
+            "INSERT INTO dbo.Memberships (UserId, Community, Status) VALUES (@me, @c, @s)", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;
+            cmd.Parameters.Add("@s", SqlDbType.VarChar, 10).Value = status;
+            try { cmd.ExecuteNonQuery(); }
+            catch (SqlException ex) { if (ex.Number != 2627) throw; }
+        }
+        return MembershipResult(conn, me, c);
+    }
+
+    // Ayrılma ya da bekleyen isteği geri çekme
+    public static object Leave(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        string c = CommunityOf(d);
+        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Memberships WHERE UserId = @me AND Community = @c", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;
+            cmd.ExecuteNonQuery();
+        }
+        return MembershipResult(conn, me, c);
+    }
+
+    /* ---------- etkinlik katılımı ---------- */
+    public static object Rsvp(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        string ev = Api.Str(d, "event");
+        if (!RxEvent.IsMatch(ev)) throw new ApiException(400, Api.Err("Etkinlik bulunamadı."));
+        string status = Api.Str(d, "status");
+        if (status != "going" && status != "interested") status = "";
+        using (SqlCommand cmd = new SqlCommand(status.Length == 0
+            ? "DELETE FROM dbo.EventRsvps WHERE UserId = @me AND EventId = @e"
+            : "MERGE dbo.EventRsvps AS t USING (SELECT @me AS UserId, @e AS EventId) AS s ON t.UserId = s.UserId AND t.EventId = s.EventId " +
+              "WHEN MATCHED THEN UPDATE SET Status = @s WHEN NOT MATCHED THEN INSERT (UserId, EventId, Status) VALUES (@me, @e, @s);", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.Add("@e", SqlDbType.VarChar, 24).Value = ev;
+            cmd.Parameters.Add("@s", SqlDbType.VarChar, 10).Value = status;
+            cmd.ExecuteNonQuery();
+        }
+        Dictionary<string, object> r = Ok();
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT SUM(CASE WHEN Status = 'going' THEN 1 ELSE 0 END), SUM(CASE WHEN Status = 'interested' THEN 1 ELSE 0 END) FROM dbo.EventRsvps WHERE EventId = @e", conn))
+        {
+            cmd.Parameters.Add("@e", SqlDbType.VarChar, 24).Value = ev;
+            using (SqlDataReader rd = cmd.ExecuteReader())
+            {
+                rd.Read();
+                r["going"] = rd.IsDBNull(0) ? 0 : rd.GetInt32(0);
+                r["interested"] = rd.IsDBNull(1) ? 0 : rd.GetInt32(1);
+            }
+        }
+        r["event"] = ev; r["mine"] = status;
+        return r;
+    }
+}

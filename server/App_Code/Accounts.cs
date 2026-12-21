@@ -357,7 +357,16 @@ public static class Accounts
     public static object Delete(HttpContext ctx, SqlConnection conn)
     {
         int id = Api.RequireUser(ctx, conn);
-        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Users WHERE Id = @id", conn))   // oturumlar ON DELETE CASCADE ile silinir
+        // Yüklediği fotoğraflar depodan da silinir
+        List<string> keys = new List<string>();
+        using (SqlCommand cmd = new SqlCommand("SELECT ObjectKey FROM dbo.Uploads WHERE UserId = @id", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            using (SqlDataReader rd = cmd.ExecuteReader()) while (rd.Read()) keys.Add(rd.GetString(0));
+        }
+        foreach (string k in keys) R2.TryDelete(k);
+        // Oturumlar, gönderiler, üyelikler ve katılımlar ON DELETE CASCADE ile silinir; beğeni ve yüklemelerin yabancı anahtarı yok
+        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.PostLikes WHERE UserId = @id; DELETE FROM dbo.Uploads WHERE UserId = @id; DELETE FROM dbo.Users WHERE Id = @id", conn))
         {
             cmd.Parameters.AddWithValue("@id", id);
             cmd.ExecuteNonQuery();
