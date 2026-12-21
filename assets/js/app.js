@@ -510,8 +510,8 @@
     el.setAttribute('aria-label', show ? 'Şifreyi gizle' : 'Şifreyi göster');
     setHTML(el, icon(show ? 'eyeOff' : 'eye', 'ico-sm'));
   };
-  A['forgot-password'] = () => openModal({ title: 'Şifremi unuttum', body: `<p>Gerçek bir sistemde e-posta adresine sıfırlama bağlantısı gönderilir. Bu göstermelik sürümde e-posta gönderilmez.</p><div class="callout">${icon('info')}<span>Şifreni hatırlamıyorsan <a class="link" href="#/kayit">yeni hesap oluşturabilirsin</a>; bu, tarayıcıdaki mevcut hesabın yerine geçer.${window.Auth.account()?.seeded ? ' Örnek hesaba giriş ekranındaki “Örnek hesapla giriş yap” düğmesiyle girebilirsin.' : ''}</span></div>`, foot: '<button class="btn btn-primary" data-action="close-modal">Tamam</button>' });
-  A['show-record'] = () => openModal({ title: 'Saklanan hesap kaydı', body: `<p class="small muted">Tarayıcının yerel deposunda (localStorage) tutulan kayıt. Tuz ve özet kısaltılarak gösteriliyor; şifrenin kendisi hiçbir yerde saklanmaz.</p><div class="table-wrap"><pre class="code">${esc(JSON.stringify(window.Auth.record(), (k, v) => (['created', 'lastLogin', 'prevLogin', 'lockUntil', 'pwChanged'].includes(k) && v ? new Date(v).toLocaleString('tr-TR') : v), 2))}</pre></div>`, foot: '<button class="btn btn-primary" data-action="close-modal">Kapat</button>' });
+  A['forgot-password'] = () => openModal({ title: 'Şifremi unuttum', body: `<p>E-postayla şifre sıfırlama henüz açık değil; e-posta servisi bağlanınca kayıtlı adresine sıfırlama bağlantısı gönderilecek.</p><div class="callout">${icon('info')}<span>Şimdilik şifreni sıfırlatmak için site yöneticisine kurum e-postanla yaz.</span></div>`, foot: '<button class="btn btn-primary" data-action="close-modal">Tamam</button>' });
+  A['show-record'] = () => openModal({ title: 'Saklanan hesap kaydı', body: `<p class="small muted">Sunucuda tutulan hesap kaydının sana gösterilen kısmı. Şifren sunucuda yalnızca tuzlu bir özet olarak saklanır; özet tarayıcıya hiçbir zaman gönderilmez.</p><div class="table-wrap"><pre class="code">${esc(JSON.stringify(window.Auth.record(), (k, v) => (['created', 'lastLogin', 'prevLogin', 'lockUntil', 'pwChanged'].includes(k) && v ? new Date(v).toLocaleString('tr-TR') : v), 2))}</pre></div>`, foot: '<button class="btn btn-primary" data-action="close-modal">Kapat</button>' });
 
   A.compose = (el) => openComposer({ type: el.dataset.type, community: el.dataset.community, pick: !!el.dataset.pick, feeling: !!el.dataset.feeling });
   A['cs-type'] = (el) => { cs.type = el.dataset.value; if (cs.type !== 'post' && !K.MANAGED.includes(cs.target)) cs.target = K.MANAGED[0]; if (cs.type === 'post') cs.target = ''; cs.visibility = cs.type === 'announcement' ? 'Topluluk üyeleri' : 'Herkese açık'; renderComposer(); };
@@ -1589,12 +1589,10 @@
     const doRegister = async () => {
       busy(f, true);
       const res = await window.Auth.startRegister(d);
-      if (!res.ok) { busy(f, false); showFieldErrors(f, res.errors); return; }
-      render(); toast(`Doğrulama kodu ${res.email} adresine gönderildi`);
+      if (!res.ok) { busy(f, false); if (res.errors) showFieldErrors(f, res.errors); if (res.error) toast(res.error, 'info'); return; }
+      // Hesap sunucuda açıldı; sayfa akışa yönlenir
     };
-    const existing = window.Auth.account();
-    if (existing) confirmModal({ title: 'Mevcut hesabın yerine geçsin mi?', text: `Bu tarayıcıda <b>${esc(existing.email)}</b> hesabı kayıtlı. Yeni hesap oluşturursan eski hesap ve tüm verileri silinir.`, ok: 'Yeni hesabı oluştur', danger: true, onOk: doRegister });
-    else doRegister();
+    doRegister();
   };
   // Kayıt 2. adım: e-posta doğrulama kodu
   F['verify-code'] = async (f) => {

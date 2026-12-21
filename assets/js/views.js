@@ -203,12 +203,10 @@
   const pwField = (id, name, label, ac, extra = '') => `<div class="field"><label for="${id}">${label}</label><div class="pw-wrap"><input class="input" type="password" id="${id}" name="${name}" autocomplete="${ac}" required maxlength="128" aria-describedby="${id}-err"${extra}><button type="button" class="pw-toggle" data-action="toggle-pw" data-for="${id}" aria-label="Şifreyi göster" aria-pressed="false">${icon('eye', 'ico-sm')}</button></div><span class="field-error" id="${id}-err" role="alert"></span></div>`;
 
   V.giris = () => {
-    const a = window.Auth.account();
     return {
       title: 'Giriş yap', layout: 'bare',
       html: authShell(`
         <div class="stack" style="gap:6px"><h1>Giriş yap</h1><p class="muted">Hesabın yok mu? <a class="link" href="#/kayit">Kayıt ol</a></p></div>
-        ${a ? '' : `<div class="callout">${icon('info')}<span>Bu tarayıcıda kayıtlı hesap yok. <a class="link" href="#/kayit">Yeni hesap oluştur</a>.</span></div>`}
         <form class="stack-lg" data-form="login" novalidate>
           <div class="field"><label for="lg-id">E-posta veya kullanıcı adı</label><input class="input" id="lg-id" name="id" autocomplete="username" required maxlength="254" autocapitalize="none" spellcheck="false" aria-describedby="lg-id-err"><span class="field-error" id="lg-id-err" role="alert"></span></div>
           ${pwField('lg-pass', 'password', 'Şifre', 'current-password')}
@@ -251,12 +249,12 @@
       title: 'Kayıt ol', layout: 'bare',
       html: authShell(`
         <div class="stack" style="gap:6px"><h1>Hesap oluştur</h1><p class="muted">Zaten hesabın var mı? <a class="link" href="#/giris">Giriş yap</a></p></div>
-        ${a ? `<div class="callout warn">${icon('alert')}<span>Bu tarayıcıda kayıtlı bir hesap var: <b>${esc(a.email)}</b>. Platform tek hesapla çalışır; yeni kayıt mevcut hesabı ve verilerini siler.</span></div>` : ''}
+        ${a && window.Auth.isAuthed() ? `<div class="callout">${icon('info')}<span>Şu an <b>${esc(a.email)}</b> hesabıyla oturumun açık. Yeni hesap oluşturursan bu oturum kapanır; eski hesabın silinmez.</span></div>` : ''}
         <form class="stack-lg" data-form="register" novalidate>
           <div class="form-grid">
             <div class="field"><label for="rg-name">Ad soyad</label><input class="input" id="rg-name" name="name" autocomplete="name" required maxlength="40" aria-describedby="rg-name-err"><span class="field-error" id="rg-name-err" role="alert"></span></div>
             <div class="field"><label for="rg-username">Kullanıcı adı</label><input class="input" id="rg-username" name="username" autocomplete="username" required maxlength="20" autocapitalize="none" spellcheck="false" placeholder="ornek_ad" aria-describedby="rg-username-err"><span class="field-error" id="rg-username-err" role="alert"></span></div>
-            <div class="field full"><label for="rg-email">Uludağ Üniversitesi e-postan</label><input class="input" type="email" id="rg-email" name="email" autocomplete="email" required maxlength="254" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="032190045@ogr.uludag.edu.tr" aria-describedby="rg-email-hint rg-email-err"><span class="xs muted" id="rg-email-hint">Öğrenciler <b>numara@ogr.uludag.edu.tr</b>, akademik ve idari personel <b>ad@uludag.edu.tr</b> ile kaydolur. Bu adrese doğrulama kodu gönderilir.</span><span class="field-error" id="rg-email-err" role="alert"></span></div>
+            <div class="field full"><label for="rg-email">Uludağ Üniversitesi e-postan</label><input class="input" type="email" id="rg-email" name="email" autocomplete="email" required maxlength="254" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="032190045@ogr.uludag.edu.tr" aria-describedby="rg-email-hint rg-email-err"><span class="xs muted" id="rg-email-hint">Öğrenciler <b>numara@ogr.uludag.edu.tr</b>, akademik ve idari personel <b>ad@uludag.edu.tr</b> ile kaydolur.</span><span class="field-error" id="rg-email-err" role="alert"></span></div>
             <div class="field"><label for="rg-city">Şehir</label><input class="input" id="rg-city" name="city" autocomplete="address-level2" maxlength="30" placeholder="Bursa"></div>
             <div class="field"><span class="label">Hesap türü</span><div class="rg-kind" id="rg-kind" aria-live="polite">${icon('info', 'ico-sm')}E-postana göre belirlenir</div></div>
           </div>

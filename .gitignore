@@ -1,2 +1,5 @@
 .claude/
 .impeccable/
+
+# Sunucu ayarı: veritabanı şifresi içerir, asla commit edilmez
+server/web.config
