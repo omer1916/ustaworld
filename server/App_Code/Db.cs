@@ -15,4 +15,35 @@ public static class Db
         conn.Open();
         return conn;
     }
+
+    // Bağlantı süresince ada özel kilit (işlem açmadan); iş bitince bırakılır
+    public static T Held<T>(SqlConnection conn, string name, System.Func<T> work)
+    {
+        using (SqlCommand cmd = new SqlCommand(
+            "DECLARE @r INT; EXEC @r = sp_getapplock @Resource = @n, @LockMode = 'Exclusive', @LockOwner = 'Session', @LockTimeout = 5000; SELECT @r", conn))
+        {
+            cmd.Parameters.Add("@n", System.Data.SqlDbType.NVarChar, 255).Value = name;
+            if (System.Convert.ToInt32(cmd.ExecuteScalar()) < 0) throw new ApiException(503, Api.Err("Sunucu şu an yoğun. Birkaç saniye sonra tekrar dene."));
+        }
+        try { return work(); }
+        finally
+        {
+            using (SqlCommand cmd = new SqlCommand("EXEC sp_releaseapplock @Resource = @n, @LockOwner = 'Session'", conn))
+            {
+                cmd.Parameters.Add("@n", System.Data.SqlDbType.NVarChar, 255).Value = name;
+                try { cmd.ExecuteNonQuery(); } catch (SqlException) { /* bağlantı koptuysa kilit de düşer */ }
+            }
+        }
+    }
+
+    // İşlem süresince ada özel kilit: "say, sonra ekle" adımları aynı anda gelen isteklerle aşılamaz
+    public static void Lock(SqlConnection conn, SqlTransaction tx, string name)
+    {
+        using (SqlCommand cmd = new SqlCommand(
+            "DECLARE @r INT; EXEC @r = sp_getapplock @Resource = @n, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 5000; SELECT @r", conn, tx))
+        {
+            cmd.Parameters.Add("@n", System.Data.SqlDbType.NVarChar, 255).Value = name;
+            if (System.Convert.ToInt32(cmd.ExecuteScalar()) < 0) throw new ApiException(503, Api.Err("Sunucu şu an yoğun. Birkaç saniye sonra tekrar dene."));
+        }
+    }
 }

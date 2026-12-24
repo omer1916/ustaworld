@@ -23,7 +23,8 @@ public static class Api
 {
     public const string CookieName = "uw_session";
     public const int MaxBody = 16 * 1024;
-    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+    // Varsayılan 2 MB sınırı kalabalık bir akışta aşılıp yanıtı düşürür; satır sayıları sorgularda ayrıca sınırlıdır
+    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
 
     public static void Begin(HttpContext ctx)
     {
@@ -131,12 +132,14 @@ public static class Api
         return c.Value;
     }
 
-    // Geçerli oturumun kullanıcı kimliği; oturum yoksa ya da süresi dolduysa 0
+    // Geçerli oturumun kullanıcı kimliği; oturum yoksa ya da süresi dolduysa 0.
+    // E-posta servisi açıksa e-postası doğrulanmamış hesabın oturumu geçersizdir: girişte kod istenir.
     public static int CurrentUserId(HttpContext ctx, SqlConnection conn)
     {
         string token = SessionToken(ctx);
         if (token == null) return 0;
-        using (SqlCommand cmd = new SqlCommand("SELECT UserId FROM dbo.Sessions WHERE TokenHash = @h AND ExpiresAt > SYSUTCDATETIME()", conn))
+        using (SqlCommand cmd = new SqlCommand("SELECT s.UserId FROM dbo.Sessions s JOIN dbo.Users u ON u.Id = s.UserId WHERE s.TokenHash = @h AND s.ExpiresAt > SYSUTCDATETIME()" +
+            (Mail.Configured ? " AND u.EmailVerified = 1" : ""), conn))
         {
             cmd.Parameters.AddWithValue("@h", Passwords.Sha256Hex(token));
             object v = cmd.ExecuteScalar();

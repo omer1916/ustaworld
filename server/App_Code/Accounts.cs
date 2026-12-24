@@ -6,13 +6,15 @@ using System.Data;
 using System.Data.SqlClient;
 using System.Text.RegularExpressions;
 using System.Web;
+using System.Web.Script.Serialization;
 
 public static class Accounts
 {
     public const int PwMax = 128;
-    private const int LockAfter = 5;
-    private const int LockSeconds = 30;
-    private const int LockMaxSeconds = 15 * 60;
+    // Giriş kilidi ve istek sınırları: Guard.cs
+    private const int FailedLoginsPerIp = 200;         // 10 dakikada, adres başına
+    private const int FailedLoginsPerAccount = 200;    // saatte, tüm adreslerden toplam
+    private const int RegistersPerIp = 150;            // saatte, adres başına
     private const int SessionSeconds = 12 * 3600;
     private const int RememberSeconds = 30 * 86400;
 
@@ -41,6 +43,8 @@ public static class Accounts
         string domain = m.Groups[2].Value;
         if (domain == "ogr.uludag.edu.tr") return "ogrenci";
         if (domain == "uludag.edu.tr") return "personel";
+        // Site yöneticisi okul dışı adresle de kaydolabilir; adresin sahibi olduğu e-postaya giden kodla kanıtlanır
+        if (Mail.Configured && Teams.IsSiteAdmin(m.Value)) return "personel";
         return null;
     }
 
@@ -94,7 +98,7 @@ public static class Accounts
     {
         Dictionary<string, object> d = new Dictionary<string, object>();
         d["name"] = u.Name; d["username"] = u.Username; d["email"] = u.Email; d["city"] = u.City; d["dept"] = u.Dept;
-        d["phone"] = u.Phone; d["role"] = u.Role; d["eduKind"] = u.EduKind; d["studentNo"] = u.StudentNo;
+        d["phone"] = u.Phone; d["role"] = u.Role; d["eduKind"] = u.EduKind; d["siteAdmin"] = u.EmailVerified && Teams.IsSiteAdmin(u.Email); d["studentNo"] = u.StudentNo;
         d["grad"] = u.Grad; d["gradYear"] = u.GradYear; d["club"] = u.Club; d["note"] = u.Note;
         d["emailVerified"] = u.EmailVerified; d["seeded"] = false;
         d["created"] = Api.Ms(u.CreatedAt); d["lastLogin"] = Api.Ms(u.LastLoginAt); d["prevLogin"] = Api.Ms(u.PrevLoginAt);
@@ -176,7 +180,7 @@ public static class Accounts
             e["email"] = "Şimdilik yalnızca Uludağ Üniversitesi e-postasıyla kayıt olunabiliyor: öğrenciler numara@ogr.uludag.edu.tr, personel ad@uludag.edu.tr.";
         else if (kind == "ogrenci" && !RxDigits.IsMatch(local))
             e["email"] = "Öğrenci e-postası öğrenci numaranla başlamalı (ör. 032190045@ogr.uludag.edu.tr).";
-        string role = kind == "personel" ? "akademisyen" : "uye";
+        string role = kind == "ogrenci" ? "uye" : "akademisyen";   // adres geçersizse yalnızca e-posta hatası döner
         string pe = PasswordError(password);
         if (pe.Length > 0) e["password"] = pe;
         else if (password != confirm) e["confirm"] = "Şifreler eşleşmiyor.";
@@ -198,6 +202,7 @@ public static class Accounts
 
         if (e.Count == 0)
         {
+            Guard.Limit("register:" + Guard.Client(ctx), RegistersPerIp, 3600);
             using (SqlCommand cmd = new SqlCommand("SELECT (SELECT COUNT(*) FROM dbo.Users WHERE Username = @u), (SELECT COUNT(*) FROM dbo.Users WHERE Email = @e)", conn))
             {
                 cmd.Parameters.Add("@u", SqlDbType.NVarChar, 20).Value = username;
@@ -205,8 +210,9 @@ public static class Accounts
                 using (SqlDataReader r = cmd.ExecuteReader())
                 {
                     r.Read();
-                    if (r.GetInt32(0) > 0) e["username"] = "Bu kullanıcı adı alınmış; başka bir tane seç.";
-                    if (r.GetInt32(1) > 0) e["email"] = "Bu e-postayla zaten bir hesap var. Giriş yapmayı dene.";
+                    // Kullanıcı adı doluysa e-postanın durumu söylenmez: kayıt açmadan e-posta yoklanamasın
+                    if (r.GetInt32(0) > 0 || Teams.IsReserved(username)) e["username"] = "Bu kullanıcı adı alınmış; başka bir tane seç.";
+                    else if (r.GetInt32(1) > 0 && !Mail.Configured) e["email"] = "Bu e-postayla zaten bir hesap var. Giriş yapmayı dene.";
                 }
             }
         }
@@ -217,50 +223,169 @@ public static class Accounts
             throw new ApiException(400, bad);
         }
 
-        int id;
-        using (SqlCommand cmd = new SqlCommand(
-            "INSERT INTO dbo.Users (Username, Email, Name, City, Dept, Role, EduKind, StudentNo, Grad, GradYear, Club, Note, PasswordHash, LastLoginAt) " +
-            "OUTPUT INSERTED.Id VALUES (@username, @email, @name, @city, @dept, @role, @kind, @sno, @grad, @gy, @club, @note, @hash, SYSUTCDATETIME())", conn))
+        Reg g = new Reg();
+        g.Username = username; g.Email = email; g.Name = name; g.City = city;
+        g.Dept = dept.Length > 60 ? dept.Substring(0, 60) : dept;
+        g.Role = role; g.Kind = kind; g.StudentNo = kind == "ogrenci" && !grad ? local.ToUpperInvariant() : "";
+        g.Grad = grad; g.GradYear = gradYear; g.Club = club; g.Note = note; g.Hash = Guard.Hash(conn, password);
+        if (Mail.Configured)
         {
-            cmd.Parameters.Add("@username", SqlDbType.NVarChar, 20).Value = username;
-            cmd.Parameters.Add("@email", SqlDbType.NVarChar, 254).Value = email;
-            cmd.Parameters.Add("@name", SqlDbType.NVarChar, 40).Value = name;
-            cmd.Parameters.Add("@city", SqlDbType.NVarChar, 30).Value = city;
-            cmd.Parameters.Add("@dept", SqlDbType.NVarChar, 60).Value = dept.Length > 60 ? dept.Substring(0, 60) : dept;
-            cmd.Parameters.Add("@role", SqlDbType.VarChar, 20).Value = role;
-            cmd.Parameters.Add("@kind", SqlDbType.VarChar, 10).Value = kind;
-            cmd.Parameters.Add("@sno", SqlDbType.VarChar, 15).Value = kind == "ogrenci" && !grad ? local.ToUpperInvariant() : "";
-            cmd.Parameters.Add("@grad", SqlDbType.Bit).Value = grad;
-            cmd.Parameters.Add("@gy", SqlDbType.VarChar, 4).Value = gradYear;
-            cmd.Parameters.Add("@club", SqlDbType.VarChar, 40).Value = club;
-            cmd.Parameters.Add("@note", SqlDbType.NVarChar, 300).Value = note;
-            cmd.Parameters.Add("@hash", SqlDbType.VarChar, 200).Value = Passwords.Hash(password);
-            try { id = Convert.ToInt32(cmd.ExecuteScalar()); }
-            catch (SqlException ex)
-            {
-                if (ex.Number == 2601 || ex.Number == 2627)   // aynı anda gelen iki kayıt: benzersizlik ihlali
-                {
-                    Dictionary<string, object> dup = Api.Err("Bu kullanıcı adı ya da e-posta az önce alındı.");
-                    Dictionary<string, string> de = new Dictionary<string, string>();
-                    de["username"] = "Bu kullanıcı adı ya da e-posta kullanımda.";
-                    dup["errors"] = de;
-                    throw new ApiException(409, dup);
-                }
-                throw;
-            }
+            // Hesap ancak e-postaya giden kod girilince açılır. Adres zaten doğrulanmış bir hesaba aitse yanıt aynıdır,
+            // sahibine "zaten hesabın var" iletisi gider: kayıt ekranından kimin üye olduğu öğrenilemez.
+            User same = ByLogin(conn, email);
+            bool taken = same != null && same.EmailVerified;
+            return Codes.Start(ctx, conn, "register", email, email, 0, taken ? "" : new JavaScriptSerializer().Serialize(g));
         }
-        // Kayıtta seçilen kulüp: liderin onay listesine bekleyen başvuru olarak düşer
-        if (!grad && club.Length > 0 && Social.Communities.ContainsKey(club))
-        {
-            using (SqlCommand cmd = new SqlCommand("INSERT INTO dbo.Memberships (UserId, Community, Status) VALUES (@id, @c, 'pending')", conn))
-            {
-                cmd.Parameters.AddWithValue("@id", id);
-                cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = club;
-                cmd.ExecuteNonQuery();
-            }
-        }
+        int id = Create(conn, g, false);
         StartSession(ctx, conn, id, false);
         return Ok(ById(conn, id));
+    }
+
+    // Kod bekleyen kaydın bilgileri (şifrenin yalnızca özeti)
+    public class Reg
+    {
+        public string Username, Email, Name, City, Dept, Role, Kind, StudentNo, GradYear, Club, Note, Hash;
+        public bool Grad;
+    }
+
+    // Sponsor hesabı: kaydolunamaz, site yöneticisi açar. Şifresi rastgeledir; sponsor "Şifremi unuttum" ile kendi şifresini belirler
+    public static int CreateSponsor(SqlConnection conn, string email, string name, string username)
+    {
+        Reg g = new Reg();
+        g.Username = username; g.Email = email; g.Name = name.Length > 40 ? name.Substring(0, 40) : name; g.City = ""; g.Dept = ""; g.Role = "marka"; g.Kind = "sponsor";
+        g.StudentNo = ""; g.GradYear = ""; g.Club = ""; g.Note = ""; g.Hash = Guard.Hash(conn, Passwords.NewToken() + "a1");
+        return Create(conn, g, false);
+    }
+
+    private static int Create(SqlConnection conn, Reg g, bool verified)
+    {
+        int id;
+        using (SqlTransaction tx = conn.BeginTransaction())
+        {
+            // Aynı adresle doğrulanmadan açılmış eski hesap: adresin sahibi şimdi kanıtlandı, eskisi silinir
+            if (verified)
+                using (SqlCommand cmd = new SqlCommand(
+                    "DECLARE @old INT = (SELECT Id FROM dbo.Users WHERE Email = @e AND EmailVerified = 0); " +
+                    "IF @old IS NOT NULL BEGIN DELETE FROM dbo.PostLikes WHERE UserId = @old; " + People.WipeSql("@old") +
+                    Uploads.MarkSql + " WHERE UserId = @old AND DeletedAt IS NULL AND ISNULL(PostId, 0) <> " + Uploads.OfCommunity + "; DELETE FROM dbo.Users WHERE Id = @old; END", conn, tx))
+                {
+                    cmd.Parameters.Add("@e", SqlDbType.NVarChar, 254).Value = g.Email;
+                    cmd.ExecuteNonQuery();
+                }
+            using (SqlCommand cmd = new SqlCommand(
+                "INSERT INTO dbo.Users (Username, Email, Name, City, Dept, Role, EduKind, StudentNo, Grad, GradYear, Club, Note, PasswordHash, EmailVerified, LastLoginAt) " +
+                "OUTPUT INSERTED.Id VALUES (@username, @email, @name, @city, @dept, @role, @kind, @sno, @grad, @gy, @club, @note, @hash, @ver, SYSUTCDATETIME())", conn, tx))
+            {
+                cmd.Parameters.Add("@username", SqlDbType.NVarChar, 20).Value = g.Username;
+                cmd.Parameters.Add("@email", SqlDbType.NVarChar, 254).Value = g.Email;
+                cmd.Parameters.Add("@name", SqlDbType.NVarChar, 40).Value = g.Name;
+                cmd.Parameters.Add("@city", SqlDbType.NVarChar, 30).Value = g.City;
+                cmd.Parameters.Add("@dept", SqlDbType.NVarChar, 60).Value = g.Dept;
+                cmd.Parameters.Add("@role", SqlDbType.VarChar, 20).Value = g.Role;
+                cmd.Parameters.Add("@kind", SqlDbType.VarChar, 10).Value = g.Kind;
+                cmd.Parameters.Add("@sno", SqlDbType.VarChar, 15).Value = g.StudentNo;
+                cmd.Parameters.Add("@grad", SqlDbType.Bit).Value = g.Grad;
+                cmd.Parameters.Add("@gy", SqlDbType.VarChar, 4).Value = g.GradYear;
+                cmd.Parameters.Add("@club", SqlDbType.VarChar, 40).Value = g.Club;
+                cmd.Parameters.Add("@note", SqlDbType.NVarChar, 300).Value = g.Note;
+                cmd.Parameters.Add("@hash", SqlDbType.VarChar, 200).Value = g.Hash;
+                cmd.Parameters.Add("@ver", SqlDbType.Bit).Value = verified;
+                try { id = Convert.ToInt32(cmd.ExecuteScalar()); }
+                catch (SqlException ex)
+                {
+                    if (ex.Number == 2601 || ex.Number == 2627)   // aynı anda gelen iki kayıt: benzersizlik ihlali
+                    {
+                        Dictionary<string, object> dup = Api.Err(verified
+                            ? "Seçtiğin kullanıcı adı ya da e-posta bu sırada kullanıldı. Kaydı baştan yap ya da giriş yapmayı dene."
+                            : "Bu kullanıcı adı ya da e-posta az önce alındı.");
+                        Dictionary<string, string> de = new Dictionary<string, string>();
+                        de["username"] = "Bu kullanıcı adı ya da e-posta kullanımda.";
+                        dup["errors"] = de; dup["reset"] = true;
+                        throw new ApiException(409, dup);
+                    }
+                    throw;
+                }
+            }
+            // Kayıtta seçilen kulüp: liderin onay listesine bekleyen başvuru olarak düşer
+            if (!g.Grad && g.Club.Length > 0 && Social.Communities.ContainsKey(g.Club))
+                using (SqlCommand cmd = new SqlCommand("INSERT INTO dbo.Memberships (UserId, Community, Status) VALUES (@id, @c, 'pending')", conn, tx))
+                {
+                    cmd.Parameters.AddWithValue("@id", id);
+                    cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = g.Club;
+                    cmd.ExecuteNonQuery();
+                }
+            tx.Commit();
+        }
+        return id;
+    }
+
+    /* ---------- e-posta kodu: kaydı tamamla ya da var olan hesabı doğrula ---------- */
+    public static object Verify(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        Codes.Row row = Codes.Take(ctx, conn, d, false);
+        int id;
+        bool remember = false;
+        if (row.Kind == "register")
+        {
+            Reg g = new JavaScriptSerializer().Deserialize<Reg>(row.Data);
+            if (Teams.IsReserved(g.Username))
+            {
+                Dictionary<string, object> bad = Api.Err("Bu kullanıcı adı alınmış. Kaydı başka bir adla baştan yap.");
+                bad["reset"] = true;
+                throw new ApiException(409, bad);
+            }
+            id = Create(conn, g, true);
+        }
+        else
+        {
+            id = row.UserId;
+            remember = row.Data == "1";
+            using (SqlCommand cmd = new SqlCommand("UPDATE dbo.Users SET EmailVerified = 1, PrevLoginAt = LastLoginAt, LastLoginAt = SYSUTCDATETIME() WHERE Id = @id AND Email = @e", conn))
+            {
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.Parameters.Add("@e", SqlDbType.NVarChar, 254).Value = row.Email;
+                if (cmd.ExecuteNonQuery() != 1) throw new ApiException(410, Api.Err("Hesap bulunamadı."));
+            }
+            // Doğrulanmadan önce açılmış oturumlar bu kodla geçerlilik kazanmasın
+            EndAllSessions(conn, id);
+        }
+        StartSession(ctx, conn, id, remember);
+        return Ok(ById(conn, id));
+    }
+
+    /* ---------- şifre sıfırlama: hesap olsun olmasın yanıt aynıdır ---------- */
+    public static object Forgot(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        if (!Mail.Configured) throw new ApiException(503, Api.Err("E-postayla şifre sıfırlama henüz açık değil. Şifreni sıfırlatmak için site yöneticisine kurum e-postanla yaz."));
+        string ident = Api.Clean(Api.Str(d, "id"), 254).ToLowerInvariant();
+        if (ident.Length < 3) throw new ApiException(400, Api.Err("E-posta adresini ya da kullanıcı adını yaz."));
+        User u = ByLogin(conn, ident);
+        return Codes.Start(ctx, conn, "reset", u == null ? "" : u.Email, ident, u == null ? 0 : u.Id, "");
+    }
+
+    public static object Reset(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        string pw = Api.Str(d, "password");
+        string pe = PasswordError(pw);
+        if (pe.Length == 0 && pw != Api.Str(d, "confirm")) pe = "Şifreler eşleşmiyor.";
+        if (pe.Length > 0)
+        {
+            Dictionary<string, object> bad = Api.Err(pe);
+            bad["field"] = "password";
+            throw new ApiException(400, bad);
+        }
+        Codes.Row row = Codes.Take(ctx, conn, d, true);
+        string hash = Guard.Hash(conn, pw);
+        using (SqlCommand cmd = new SqlCommand("UPDATE dbo.Users SET PasswordHash = @h, PwChangedAt = SYSUTCDATETIME(), EmailVerified = 1 WHERE Id = @id AND Email = @e", conn))
+        {
+            cmd.Parameters.Add("@h", SqlDbType.VarChar, 200).Value = hash;
+            cmd.Parameters.AddWithValue("@id", row.UserId);
+            cmd.Parameters.Add("@e", SqlDbType.NVarChar, 254).Value = row.Email;
+            if (cmd.ExecuteNonQuery() != 1) throw new ApiException(410, Api.Err("Hesap bulunamadı."));
+        }
+        EndAllSessions(conn, row.UserId);      // şifreyi ele geçiren biri varsa her yerden çıkarılır
+        StartSession(ctx, conn, row.UserId, false);
+        return Ok(ById(conn, row.UserId));
     }
 
     /* ---------- giriş ---------- */
@@ -271,40 +396,26 @@ public static class Accounts
         bool remember = Api.Bool(d, "remember");
         if (ident.Length == 0 || pw.Length == 0) throw new ApiException(400, Api.Err("E-posta / kullanıcı adı ve şifreyi yaz."));
 
+        string ip = Guard.Client(ctx);
+        string ipKey = "login-ip:" + ip, pairKey = "login:" + ip + ":" + ident;
+        Guard.Limit(ipKey, FailedLoginsPerIp, 600);
+        int left = Guard.Try(pairKey);
+
+        // Kullanıcı yoksa da aynı işlemler yapılır ve aynı yanıt verilir: hesabın var olup olmadığı anlaşılmaz
         User u = ByLogin(conn, ident);
-        DateTime now = DateTime.UtcNow;
-        if (u != null && u.LockUntil.HasValue && u.LockUntil.Value > now)
-        {
-            int left = (int)Math.Ceiling((u.LockUntil.Value - now).TotalSeconds);
-            throw new ApiException(429, Api.Err("Çok fazla hatalı deneme. " + left + " saniye sonra tekrar dene."));
-        }
-        // Kullanıcı yoksa da özet hesaplanır: yanıt süresi hangi alanın hatalı olduğunu ele vermez
-        bool ok = pw.Length <= PwMax && Passwords.Verify(pw, u == null ? null : u.PasswordHash) && u != null;
+        string acctKey = "login-acct:" + (u == null ? ident : "#" + u.Id);
+        Guard.Limit(acctKey, FailedLoginsPerAccount, 3600);
+        bool ok = pw.Length <= PwMax && Guard.Verify(conn, pw, u == null ? null : u.PasswordHash) && u != null;
         if (!ok)
         {
-            if (u == null) throw new ApiException(401, Api.Err("E-posta / kullanıcı adı veya şifre hatalı."));
-            int failed = u.FailedCount + 1;
-            if (failed >= LockAfter)
-            {
-                int locks = u.LockCount + 1;
-                int seconds = (int)Math.Min(LockSeconds * Math.Pow(2, locks - 1), LockMaxSeconds);   // her kilitte süre ikiye katlanır
-                using (SqlCommand cmd = new SqlCommand("UPDATE dbo.Users SET FailedCount = 0, LockCount = @l, LockUntil = DATEADD(SECOND, @s, SYSUTCDATETIME()) WHERE Id = @id", conn))
-                {
-                    cmd.Parameters.AddWithValue("@l", locks); cmd.Parameters.AddWithValue("@s", seconds); cmd.Parameters.AddWithValue("@id", u.Id);
-                    cmd.ExecuteNonQuery();
-                }
-                string span = seconds >= 60 ? (seconds / 60) + " dakika" : seconds + " saniye";
-                throw new ApiException(429, Api.Err("Çok fazla hatalı deneme. Güvenliğin için giriş " + span + " kilitlendi."));
-            }
-            using (SqlCommand cmd = new SqlCommand("UPDATE dbo.Users SET FailedCount = @f WHERE Id = @id", conn))
-            {
-                cmd.Parameters.AddWithValue("@f", failed); cmd.Parameters.AddWithValue("@id", u.Id);
-                cmd.ExecuteNonQuery();
-            }
-            throw new ApiException(401, Api.Err("E-posta / kullanıcı adı veya şifre hatalı. Kalan deneme: " + (LockAfter - failed) + "."));
+            if (left == 0) throw new ApiException(429, Api.Err("Çok fazla hatalı deneme. Güvenliğin için giriş bir süre kilitlendi; biraz sonra tekrar dene."));
+            throw new ApiException(401, Api.Err("E-posta / kullanıcı adı veya şifre hatalı. Kalan deneme: " + left + "."));
         }
+        Guard.Success(pairKey); Guard.Refund(ipKey); Guard.Refund(acctKey);
+        // E-posta servisi açılmadan önce açılmış hesaplar: şifre doğru, ama önce adres doğrulanır
+        if (Mail.Configured && !u.EmailVerified) return Codes.Start(ctx, conn, "verify", u.Email, u.Email, u.Id, remember ? "1" : "0");
 
-        string rehash = Passwords.NeedsRehash(u.PasswordHash) ? Passwords.Hash(pw) : null;
+        string rehash = Passwords.NeedsRehash(u.PasswordHash) ? Guard.Hash(conn, pw) : null;
         using (SqlCommand cmd = new SqlCommand(
             "UPDATE dbo.Users SET FailedCount = 0, LockCount = 0, LockUntil = NULL, PrevLoginAt = LastLoginAt, LastLoginAt = SYSUTCDATETIME()" +
             (rehash != null ? ", PasswordHash = @h" : "") + " WHERE Id = @id", conn))
@@ -317,19 +428,29 @@ public static class Accounts
         return Ok(ById(conn, u.Id));
     }
 
+    // Açık oturumda şifreyi yeniden sor (şifre değiştirme, hesap silme); hatalı denemeler girişteki gibi sayılır
+    private static void CheckPassword(SqlConnection conn, User u, string pw, string error)
+    {
+        string key = "pw:" + u.Id;
+        Guard.Try(key);
+        if (pw.Length == 0 || pw.Length > PwMax || !Guard.Verify(conn, pw, u.PasswordHash)) throw new ApiException(400, Api.Err(error));
+        Guard.Success(key);
+    }
+
     /* ---------- şifre değiştirme ---------- */
     public static object ChangePassword(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
         int id = Api.RequireUser(ctx, conn);
         User u = ById(conn, id);
         string oldPw = Api.Str(d, "old"), newPw = Api.Str(d, "new");
-        if (oldPw.Length > PwMax || !Passwords.Verify(oldPw, u.PasswordHash)) throw new ApiException(400, Api.Err("Mevcut şifre hatalı."));
+        CheckPassword(conn, u, oldPw, "Mevcut şifre hatalı.");
         string pe = PasswordError(newPw);
         if (pe.Length > 0) throw new ApiException(400, Api.Err(pe));
         if (oldPw == newPw) throw new ApiException(400, Api.Err("Yeni şifre mevcut şifreden farklı olmalı."));
+        string hash = Guard.Hash(conn, newPw);
         using (SqlCommand cmd = new SqlCommand("UPDATE dbo.Users SET PasswordHash = @h, PwChangedAt = SYSUTCDATETIME() WHERE Id = @id", conn))
         {
-            cmd.Parameters.Add("@h", SqlDbType.VarChar, 200).Value = Passwords.Hash(newPw);
+            cmd.Parameters.Add("@h", SqlDbType.VarChar, 200).Value = hash;
             cmd.Parameters.AddWithValue("@id", id);
             cmd.ExecuteNonQuery();
         }
@@ -364,26 +485,31 @@ public static class Accounts
     }
 
     /* ---------- hesap silme ---------- */
-    public static object Delete(HttpContext ctx, SqlConnection conn)
+    public static object Delete(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
         int id = Api.RequireUser(ctx, conn);
-        // Yüklediği fotoğraflar depodan da silinir
-        List<string> keys = new List<string>();
-        using (SqlCommand cmd = new SqlCommand("SELECT ObjectKey FROM dbo.Uploads WHERE UserId = @id", conn))
-        {
-            cmd.Parameters.AddWithValue("@id", id);
-            using (SqlDataReader rd = cmd.ExecuteReader()) while (rd.Read()) keys.Add(rd.GetString(0));
-        }
-        foreach (string k in keys) R2.TryDelete(k);
-        // Oturumlar, gönderiler, üyelikler ve katılımlar ON DELETE CASCADE ile silinir; beğeni ve yüklemelerin yabancı anahtarı yok
-        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.PostLikes WHERE UserId = @id; DELETE FROM dbo.Uploads WHERE UserId = @id; DELETE FROM dbo.Users WHERE Id = @id", conn))
-        {
-            cmd.Parameters.AddWithValue("@id", id);
-            cmd.ExecuteNonQuery();
-        }
+        CheckPassword(conn, ById(conn, id), Api.Str(d, "password"), "Şifre hatalı; hesap silinmedi.");
+        Wipe(conn, id);
         Api.ClearSessionCookie(ctx);
         Dictionary<string, object> r = new Dictionary<string, object>();
         r["ok"] = true;
         return r;
+    }
+
+    // Hesabı ve kişiye bağlı bütün kayıtları tek işlemde siler (kişinin kendisi ya da site yöneticisi: Admin.UserDelete).
+    // Oturumlar, gönderiler, üyelikler ve katılımlar ON DELETE CASCADE ile silinir; beğeni ve yüklemelerin yabancı anahtarı yok.
+    // Fotoğraflar silinecek diye işaretlenir; dosyaları depodan arka planda Uploads.Sweep siler.
+    public static void Wipe(SqlConnection conn, int id)
+    {
+        using (SqlTransaction tx = conn.BeginTransaction())
+        {
+            using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.PostLikes WHERE UserId = @id; " + People.WipeSql("@id") + Uploads.MarkSql + " WHERE UserId = @id AND DeletedAt IS NULL AND ISNULL(PostId, 0) <> " + Uploads.OfCommunity + "; DELETE FROM dbo.Users WHERE Id = @id", conn, tx))
+            {
+                cmd.Parameters.AddWithValue("@id", id);
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        Uploads.Sweep();
     }
 }

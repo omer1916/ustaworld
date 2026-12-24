@@ -14,9 +14,25 @@
     <add key="R2Bucket" value="ustaworld-foto" />
     <add key="R2AccessKeyId" value="" />
     <add key="R2SecretAccessKey" value="" />
+    <!-- R2PublicBase boş kalabilir: fotoğraflar süreli imzalı adresle gösterilir. r2.dev adresi yazma. -->
     <add key="R2PublicBase" value="" />
-    <!-- Danışman akademisyenler: kullaniciadi:doga,kodkahve;baskasi:foto -->
+    <!-- E-posta (doğrulama ve şifre sıfırlama kodları). MailFrom, e-posta hizmetinde doğrulanmış bir adres olmalı.
+         Brevo için yalnızca BrevoApiKey yeterlidir. Başka bir hizmette BrevoApiKey boş kalır, Smtp alanları doldurulur.
+         DİKKAT: doldurulunca kodsuz kayıt kapanır ve doğrulanmamış eski hesaplardan girişte kod istenir. -->
+    <add key="MailFrom" value="" />
+    <add key="MailFromName" value="Ustaworld" />
+    <add key="BrevoApiKey" value="" />
+    <add key="SmtpHost" value="" />
+    <add key="SmtpPort" value="587" />
+    <add key="SmtpUser" value="" />
+    <add key="SmtpPass" value="" />
+    <!-- Danışman akademisyenler: kullaniciadi:doga,kodkahve;baskasi:foto
+         Hoca önce hesabını açar, adı sonra buraya yazılır: listedeki adlarla yeni hesap açılamaz.
+         E-posta doğrulaması gelene kadar hesabın gerçekten hocaya ait olduğunu kendisine sorarak doğrula. -->
     <add key="Advisors" value="" />
+    <!-- Site yöneticileri: noktalı virgülle ayrılmış e-postalar. Okul adresi olması gerekmez; kayıtta gelen kodla
+         doğrulandıktan sonra bütün toplulukları yönetir. E-posta ayarları doluyken çalışır. -->
+    <add key="SiteAdmins" value="" />
   </appSettings>
   <connectionStrings>
     <add name="UstaworldDb"
@@ -29,10 +45,23 @@
     <customErrors mode="RemoteOnly" />
   </system.web>
   <system.webServer>
+    <!-- HTTPS sertifikası çalıştıktan SONRA aç (URL Rewrite modülü gerekir). Aşağıdaki HSTS satırını da
+         https ile her şeyin çalıştığını gördükten sonra customHeaders içine ekle:
+         <add name="Strict-Transport-Security" value="max-age=31536000" />
+    <rewrite>
+      <rules>
+        <rule name="https" stopProcessing="true">
+          <match url="(.*)" />
+          <conditions><add input="{HTTPS}" pattern="off" ignoreCase="true" /></conditions>
+          <action type="Redirect" url="https://{HTTP_HOST}/{R:1}" redirectType="Permanent" />
+        </rule>
+      </rules>
+    </rewrite>
+    -->
     <httpProtocol>
       <customHeaders>
         <remove name="X-Powered-By" />
-        <add name="Content-Security-Policy" value="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.r2.dev; media-src 'self' data: blob:; connect-src 'self' https://*.r2.cloudflarestorage.com; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types baglanti" />
+        <add name="Content-Security-Policy" value="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.r2.cloudflarestorage.com; media-src 'self' data: blob:; connect-src 'self' https://*.r2.cloudflarestorage.com; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types baglanti" />
         <add name="X-Content-Type-Options" value="nosniff" />
         <add name="X-Frame-Options" value="DENY" />
         <add name="Referrer-Policy" value="no-referrer" />

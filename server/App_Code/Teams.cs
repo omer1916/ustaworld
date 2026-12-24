@@ -1,6 +1,7 @@
 ﻿// Ustaworld · topluluk yönetimi: danışman akademisyen, lider, moderatör; üyelik ve etkinlik kaydı onayları
 // Yetki her istekte sunucuda yeniden hesaplanır; tarayıcının söylediği rol dikkate alınmaz.
-//   advisor   : web.config "Advisors" ayarındaki @uludag.edu.tr personeli; lideri öğrenci numarasıyla atar
+//   advisor   : yönetici panelinden atanan ya da web.config "Advisors" ayarındaki @uludag.edu.tr personeli; lideri öğrenci numarasıyla atar
+//   (site yöneticisi) : web.config "SiteAdmins" ayarındaki, kodla doğrulanmış e-postalar; bütün topluluklarda advisor yetkisi
 //   leader    : üyelik başvurularını onaylar, moderatör atar, etkinlik kayıtlarını onaylar
 //   moderator : etkinlik kayıtlarını görür ve onaylar, bekleyen başvuruları görür
 using System;
@@ -18,24 +19,68 @@ public static class Teams
     private static readonly Regex RxAnswerKey = new Regex("^[A-Za-z0-9_]{1,20}$");
     private static readonly Regex RxStudentNo = new Regex("^[0-9A-Za-z]{4,15}$");
     private const int RosterSize = 500;
+    private const int RequestSize = 300;               // topluluk başına gösterilen bekleyen başvuru
+    private const int RegSize = 300;                   // etkinlik başına gösterilen kayıt (önce onaylı ve bekleyenler)
     private const string PersonCols = "u.Id, u.Username, u.Name, u.Dept, u.City, u.StudentNo, u.Grad, u.GradYear";
 
     /* ---------- kim hangi toplulukta ne ---------- */
     // web.config: <add key="Advisors" value="kullaniciadi:doga,kodkahve;baskasi:foto" />
     // Yalnızca @uludag.edu.tr (personel) e-postalı hesaplar danışman olabilir. E-posta doğrulaması açılana kadar bu adres
     // kanıtlanmış sayılmaz: listeye yalnızca sahibini bildiğin, açılmış hesapların adını yaz; hesap silinirse satırı da sil.
+    // Listedeki adlarla yeni hesap açılamaz (IsReserved): silinen danışmanın adını başkası alıp yetkisini kullanamaz.
+    public static bool IsReserved(string username)
+    {
+        string cfg = ConfigurationManager.AppSettings["Advisors"] ?? "";
+        foreach (string part in cfg.Split(';'))
+        {
+            int i = part.IndexOf(':');
+            if (i > 0 && string.Equals(part.Substring(0, i).Trim(), username, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    // web.config: <add key="SiteAdmins" value="ad@ornek.com;ikinci@ornek.com" />
+    // Yetki kullanıcı adına değil e-postaya bağlıdır ve yalnızca adres kodla doğrulanmışsa verilir.
+    public static bool IsSiteAdmin(string email)
+    {
+        if (string.IsNullOrEmpty(email)) return false;
+        foreach (string part in (ConfigurationManager.AppSettings["SiteAdmins"] ?? "").Split(';'))
+            if (part.Trim().Length > 0 && string.Equals(part.Trim(), email, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    public static bool IsAdminUser(SqlConnection conn, int me)
+    {
+        using (SqlCommand cmd = new SqlCommand("SELECT Email FROM dbo.Users WHERE Id = @me AND EmailVerified = 1", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            return IsSiteAdmin(cmd.ExecuteScalar() as string);
+        }
+    }
+
     public static List<string> AdvisesOf(SqlConnection conn, int me)
     {
         List<string> list = new List<string>();
-        string cfg = ConfigurationManager.AppSettings["Advisors"];
-        if (string.IsNullOrEmpty(cfg)) return list;
-        string username;
-        using (SqlCommand cmd = new SqlCommand("SELECT Username FROM dbo.Users WHERE Id = @me AND EduKind = 'personel'", conn))
+        string cfg = ConfigurationManager.AppSettings["Advisors"] ?? "";
+        string username = null;
+        using (SqlCommand cmd = new SqlCommand("SELECT Username, Email, EmailVerified, EduKind FROM dbo.Users WHERE Id = @me", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
-            username = cmd.ExecuteScalar() as string;
+            using (SqlDataReader rd = cmd.ExecuteReader())
+                if (rd.Read())
+                {
+                    if (rd.GetBoolean(2) && IsSiteAdmin(rd.GetString(1))) { list.AddRange(Social.Communities.Keys); return list; }
+                    if (rd.GetString(3) == "personel") username = rd.GetString(0);
+                }
         }
         if (string.IsNullOrEmpty(username)) return list;
+        // Yönetici panelinden atananlar
+        using (SqlCommand cmd = new SqlCommand("SELECT Community FROM dbo.CommunityRoles WHERE UserId = @me AND Role = 'advisor'", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            using (SqlDataReader rd = cmd.ExecuteReader())
+                while (rd.Read()) if (Social.Communities.ContainsKey(rd.GetString(0))) list.Add(rd.GetString(0));
+        }
         foreach (string part in cfg.Split(';'))
         {
             int i = part.IndexOf(':');
@@ -62,15 +107,15 @@ public static class Teams
         return r;
     }
 
-    private static bool CanLead(Dictionary<string, string> roles, string c)
+    public static bool CanLead(Dictionary<string, string> roles, string c)
     {
         string v;
         return roles.TryGetValue(c, out v) && (v == "advisor" || v == "leader");
     }
 
-    private static bool CanModerateEvent(Dictionary<string, string> roles, string ev)
+    private static bool CanModerateEvent(Dictionary<string, string> roles, Social.EventInfo info)
     {
-        foreach (string c in Social.Events[ev].Communities) if (roles.ContainsKey(c)) return true;
+        foreach (string c in info.Communities) if (roles.ContainsKey(c)) return true;
         return false;
     }
 
@@ -112,7 +157,7 @@ public static class Teams
     }
 
     // "c IN (...)" için parametreler
-    private static string InList(SqlCommand cmd, string prefix, List<string> values, int size)
+    public static string InList(SqlCommand cmd, string prefix, List<string> values, int size)
     {
         List<string> names = new List<string>();
         for (int i = 0; i < values.Count; i++)
@@ -154,7 +199,8 @@ public static class Teams
         List<string> led = new List<string>();
         foreach (string c in managed) if (CanLead(roles, c)) led.Add(c);
         List<string> events = new List<string>();
-        foreach (string ev in Social.Events.Keys) if (CanModerateEvent(roles, ev)) events.Add(ev);
+        foreach (KeyValuePair<string, Social.EventInfo> kv in Social.Events) if (CanModerateEvent(roles, kv.Value)) events.Add(kv.Key);
+        r["events"] = EventStore.List(conn, me, roles, events);
 
         Dictionary<string, object> manage = new Dictionary<string, object>();
         List<object> requests = new List<object>();
@@ -165,8 +211,10 @@ public static class Teams
             using (SqlCommand cmd = new SqlCommand())
             {
                 cmd.Connection = conn;
-                cmd.CommandText = "SELECT m.Community, m.CreatedAt, " + PersonCols + " FROM dbo.Memberships m JOIN dbo.Users u ON u.Id = m.UserId " +
-                                  "WHERE m.Status = 'pending' AND m.Community IN (" + InList(cmd, "c", managed, 40) + ") ORDER BY m.CreatedAt";
+                cmd.CommandText = "SELECT m.Community, m.CreatedAt, " + PersonCols + " FROM (SELECT Community, UserId, CreatedAt, " +
+                                  "ROW_NUMBER() OVER (PARTITION BY Community ORDER BY CreatedAt) AS N FROM dbo.Memberships " +
+                                  "WHERE Status = 'pending' AND Community IN (" + InList(cmd, "c", managed, 40) + ")) m " +
+                                  "JOIN dbo.Users u ON u.Id = m.UserId WHERE m.N <= " + RequestSize + " ORDER BY m.CreatedAt";
                 using (SqlDataReader rd = cmd.ExecuteReader())
                     while (rd.Read())
                     {
@@ -193,8 +241,10 @@ public static class Teams
             using (SqlCommand cmd = new SqlCommand())
             {
                 cmd.Connection = conn;
-                cmd.CommandText = "SELECT r.EventId, r.Status, r.Answers, r.CreatedAt, " + PersonCols + " FROM dbo.EventRsvps r JOIN dbo.Users u ON u.Id = r.UserId " +
-                                  "WHERE r.Status IN ('pending', 'going', 'rejected') AND r.EventId IN (" + InList(cmd, "e", events, 24) + ") ORDER BY r.CreatedAt";
+                cmd.CommandText = "SELECT r.EventId, r.Status, r.Answers, r.CreatedAt, " + PersonCols + " FROM (SELECT EventId, UserId, Status, Answers, CreatedAt, " +
+                                  "ROW_NUMBER() OVER (PARTITION BY EventId ORDER BY CASE Status WHEN 'going' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, CreatedAt) AS N " +
+                                  "FROM dbo.EventRsvps WHERE Status IN ('pending', 'going', 'rejected') AND EventId IN (" + InList(cmd, "e", events, 24) + ")) r " +
+                                  "JOIN dbo.Users u ON u.Id = r.UserId WHERE r.N <= " + RegSize + " ORDER BY r.CreatedAt";
                 using (SqlDataReader rd = cmd.ExecuteReader())
                     while (rd.Read())
                     {
@@ -214,7 +264,7 @@ public static class Teams
     }
 
     /* ---------- işlemler: sonuç güncel state ---------- */
-    private static int UserOf(Dictionary<string, object> d)
+    public static int UserOf(Dictionary<string, object> d)
     {
         int id;
         if (!int.TryParse(Api.Str(d, "user"), out id) || id <= 0) throw new ApiException(400, Api.Err("Kullanıcı bulunamadı."));
@@ -237,6 +287,8 @@ public static class Teams
             cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;
             if (cmd.ExecuteNonQuery() == 0) throw new ApiException(404, Api.Err("Başvuru bulunamadı; başka bir yetkili sonuçlandırmış olabilir."));
         }
+        People.Notice(conn, user, "request", ok ? "üyeliğin onaylandı. Hoş geldin!" : "üyelik başvurun bu kez onaylanmadı.", "#/topluluk/" + c, 0, c);
+        Items.Log(conn, me, c, People.NameOf(conn, user) + " üyelik başvurusu " + (ok ? "onaylandı" : "reddedildi"));
         return Social.State(ctx, conn);
     }
 
@@ -255,8 +307,14 @@ public static class Teams
         {
             cmd.Parameters.AddWithValue("@u", user);
             cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;
-            try { cmd.ExecuteNonQuery(); }
+            int n = 0;
+            try { n = cmd.ExecuteNonQuery(); }
             catch (SqlException ex) { if (ex.Number != 2627) throw; }
+            if (n > 0)
+            {
+                People.Notice(conn, user, "community", on ? "seni moderatör yaptı." : "moderatörlük görevin sona erdi.", "#/topluluk/" + c, 0, c);
+                Items.Log(conn, me, c, People.NameOf(conn, user) + (on ? " moderatör olarak atandı" : " moderatörlükten alındı"));
+            }
         }
         return Social.State(ctx, conn);
     }
@@ -270,7 +328,7 @@ public static class Teams
         if (!AdvisesOf(conn, me).Contains(c)) throw new ApiException(403, Api.Err("Yalnızca danışmanı olduğun topluluğun liderini atayabilirsin."));
         if (!RxStudentNo.IsMatch(no)) throw new ApiException(400, Api.Err("Geçerli bir öğrenci numarası yaz (4–15 harf ya da rakam)."));
         int user = 0;
-        using (SqlCommand cmd = new SqlCommand("SELECT TOP 2 Id FROM dbo.Users WHERE StudentNo = @s", conn))
+        using (SqlCommand cmd = new SqlCommand("SELECT TOP 2 Id FROM dbo.Users WHERE StudentNo = @s" + (Mail.Configured ? " AND EmailVerified = 1" : ""), conn))
         {
             cmd.Parameters.Add("@s", SqlDbType.VarChar, 15).Value = no.ToUpperInvariant();
             using (SqlDataReader rd = cmd.ExecuteReader())
@@ -280,6 +338,20 @@ public static class Teams
                 if (n == 0) throw new ApiException(404, Api.Err("Bu öğrenci numarasıyla kayıtlı üye bulunamadı."));
                 if (n > 1) throw new ApiException(409, Api.Err("Bu öğrenci numarası birden fazla hesapta var; site yöneticisine haber ver."));
             }
+        }
+        // İlk istek yalnızca bulunan hesabı gösterir; rol, danışman o hesabı onaylayınca ("confirm" = hesabın kimliği) verilir.
+        // E-posta servisi kapalıyken öğrenci numarası kanıt değildir: danışman kişiyi görüp tanımalı.
+        int confirm;
+        if (!int.TryParse(Api.Str(d, "confirm"), out confirm) || confirm != user)
+        {
+            Accounts.User u = Accounts.ById(conn, user);
+            if (u == null) throw new ApiException(404, Api.Err("Bu öğrenci numarasıyla kayıtlı üye bulunamadı."));
+            Dictionary<string, object> who = new Dictionary<string, object>();
+            who["id"] = u.Id; who["name"] = u.Name; who["username"] = u.Username; who["dept"] = u.Dept; who["studentNo"] = u.StudentNo;
+            who["created"] = Api.Ms(u.CreatedAt); who["verified"] = u.EmailVerified;
+            Dictionary<string, object> ask = new Dictionary<string, object>();
+            ask["ok"] = true; ask["candidate"] = who;
+            return ask;
         }
         using (SqlTransaction tx = conn.BeginTransaction(IsolationLevel.Serializable))
         using (SqlCommand cmd = new SqlCommand(
@@ -294,6 +366,8 @@ public static class Teams
             cmd.ExecuteNonQuery();
             tx.Commit();
         }
+        People.Notice(conn, user, "community", "topluluğunun lideri oldun.", "#/topluluk/" + c, 0, c);
+        Items.Log(conn, me, c, People.NameOf(conn, user) + " topluluk lideri olarak atandı");
         Dictionary<string, object> r = (Dictionary<string, object>)Social.State(ctx, conn);
         r["assigned"] = user;
         return r;
@@ -306,8 +380,9 @@ public static class Teams
         string ev = Social.EventOf(d);
         int user = UserOf(d);
         bool ok = Api.Bool(d, "ok");
-        if (!CanModerateEvent(RolesOf(conn, me), ev)) throw new ApiException(403, Api.Err("Kayıtları yalnızca düzenleyen topluluğun yetkilileri onaylar."));
-        int cap = Social.Events[ev].Capacity;
+        Social.EventInfo info = EventStore.Get(conn, ev);
+        if (!CanModerateEvent(RolesOf(conn, me), info)) throw new ApiException(403, Api.Err("Kayıtları yalnızca düzenleyen topluluğun yetkilileri onaylar."));
+        int cap = info.Capacity;
         using (SqlCommand cmd = new SqlCommand(ok
             ? "UPDATE dbo.EventRsvps SET Status = 'going', DecidedAt = SYSUTCDATETIME() WHERE UserId = @u AND EventId = @e AND Status IN ('pending', 'rejected') " +
               "AND (@cap = 0 OR (SELECT COUNT(*) FROM dbo.EventRsvps WITH (UPDLOCK, HOLDLOCK) WHERE EventId = @e AND Status = 'going') < @cap)"
@@ -327,6 +402,7 @@ public static class Teams
                     if (ok && st != "going") throw new ApiException(409, Api.Err("Kontenjan dolu. Kontenjanı artırabilir ya da bir kaydı iptal edebilirsin."));
                 }
             }
+            else People.Notice(conn, user, "event", ok ? "Etkinlik kaydın onaylandı." : "Etkinlik kaydın onaylanmadı.", "#/etkinlik/" + ev, 0, "");
         }
         return Social.State(ctx, conn);
     }

@@ -60,15 +60,26 @@
     }
     ls.set(KEYS.active, 'account');
   }
-  function clearLocal() { auth = null; ls.del(KEYS.auth); ls.del(KEYS.session); ss.del(KEYS.session); }
+  // Eski sürümün bu tarayıcıda tuttuğu mezun başvurusu (e-posta ve numara içerir) de silinir
+  function clearLocal() {
+    const u = auth && auth.account && auth.account.username;
+    if (u && K.readApps().some((x) => x.username === u)) K.writeApps(K.readApps().filter((x) => x.username !== u));
+    auth = null; ls.del(KEYS.auth); ls.del(KEYS.session); ss.del(KEYS.session);
+  }
   function flash(msg) { ss.set(KEYS.flash, msg); }
   function takeFlash() { const m = ss.get(KEYS.flash); ss.del(KEYS.flash); return m; }
+  const home = (a) => (a && a.siteAdmin ? '#/yonetici' : '#/akis');   // site yöneticisi kendi paneline girer
   function go(hash) { history.replaceState(null, '', hash); location.reload(); }
 
   // Açılışta oturumu sunucuya sor: süresi dolduysa ya da başka yerden kapatıldıysa girişe dön
   if (mode === 'account' && session()) {
     api('me').then((res) => {
-      if (res.ok && res.account) { auth = { account: res.account }; writeAuth(); return; }
+      if (res.ok && res.account) {
+        const was = !!(auth && auth.account && auth.account.siteAdmin);
+        auth = { account: res.account }; writeAuth();
+        if (was !== !!res.account.siteAdmin && window.App) window.App.render();   // yetki değişti: menü yenilensin
+        return;
+      }
       if (res.status === 401) { clearLocal(); flash('Oturumun sona erdi. Tekrar giriş yap.'); go('#/giris'); }
       // Ağ hatasında yerel kopyayla devam edilir; sunucu sonraki isteklerde yine denetler
     });
@@ -112,12 +123,12 @@
     if (!RX.username.test(d.username.trim().toLowerCase())) e.username = 'Kullanıcı adı 3–20 karakter olmalı; yalnızca a-z, rakam, nokta ve alt çizgi.';
     const edu = eduOf(d.email);
     if (!RX.email.test(d.email.trim()) || d.email.trim().length > 254) e.email = 'Geçerli bir e-posta adresi yaz.';
-    else if (!edu) e.email = 'Şimdilik yalnızca Uludağ Üniversitesi e-postasıyla kayıt olunabiliyor: öğrenciler numara@ogr.uludag.edu.tr, personel ad@uludag.edu.tr.';
-    else if (edu.kind === 'ogrenci' && !/^\d{5,15}$/.test(edu.local)) e.email = 'Öğrenci e-postası öğrenci numaranla başlamalı (ör. 032190045@ogr.uludag.edu.tr).';
+    else if (edu && edu.kind === 'ogrenci' && !/^\d{5,15}$/.test(edu.local)) e.email = 'Öğrenci e-postası öğrenci numaranla başlamalı (ör. 032190045@ogr.uludag.edu.tr).';
+    // Okul dışı adreste kararı sunucu verir (site yöneticisi listesi yalnızca orada durur)
     if (edu) { d.role = edu.role; if (edu.kind === 'ogrenci') d.studentNo = edu.local; }
     const pe = passwordError(d.password); if (pe) e.password = pe;
     if (!e.password && d.password !== d.confirm) e.confirm = 'Şifreler eşleşmiyor.';
-    if ((K.ROLES[d.role] ? d.role : 'uye') === 'uye') {
+    if (edu && (K.ROLES[d.role] ? d.role : 'uye') === 'uye') {
       if (!d.grad && !(d.club && K.state.communities[d.club])) e.club = 'Üye olmak istediğin kulübü seç.';
       if ((d.dept || '').trim().length < 3) e.dept = 'Okulunu ve bölümünü yaz.';
       if (d.grad) {
@@ -130,9 +141,65 @@
     return e;
   }
 
+  /* ---------- e-posta kodu bekleyen işlem: kayıt, ilk girişte doğrulama, şifre sıfırlama ----------
+     Sunucu bir "bilet" döndürür, kod e-postayla gider; ikisi birlikte geçerlidir. Bilet yalnızca bu sekmede durur. */
+  const PEND_KEY = 'uw-pending-code';
+  const HOUR = 3600000;
+  function pendingRegister() {
+    const p = readJSON(ss, PEND_KEY);
+    if (!p || !p.ticket || p.exp + HOUR < Date.now()) { ss.del(PEND_KEY); return null; }
+    return p;
+  }
+  function setPending(res) {
+    ss.set(PEND_KEY, JSON.stringify({ ticket: res.ticket, kind: res.kind, email: res.email, exp: Date.now() + (res.minutes || 15) * 60000, triesLeft: res.tries }));
+  }
+  const cancelRegister = () => ss.del(PEND_KEY);
+  // Ortak sonuç: başarılıysa oturum açılır, değilse kalan deneme güncellenir
+  function finishCode(res, remember, msg) {
+    if (res.ok && res.account) {
+      ss.del(PEND_KEY);
+      setSignedIn(res.account, remember);
+      flash(msg(res.account));
+      go(home(res.account));
+      return { ok: true };
+    }
+    if (res.reset) ss.del(PEND_KEY);
+    else if (typeof res.tries === 'number') { const p = pendingRegister(); if (p) { p.triesLeft = res.tries; ss.set(PEND_KEY, JSON.stringify(p)); } }
+    return { ok: false, reset: !!res.reset, field: res.field || 'code', error: res.error || 'Kod doğrulanamadı.' };
+  }
+  async function verifyRegister(code) {
+    const p = pendingRegister();
+    if (!p) return { ok: false, reset: true, error: 'Bu işlemin süresi doldu. Baştan başla.' };
+    const res = await api('verify', { ticket: p.ticket, code });
+    if (res.ok && p.kind === 'register') ls.del(KEYS.account);   // yeni hesap: çalışma alanı sıfırdan kurulur
+    return finishCode(res, false, (a) => `E-postan doğrulandı. Hoş geldin, ${a.name.split(' ')[0]}!`);
+  }
+  async function resendCode() {
+    const p = pendingRegister();
+    if (!p) return { ok: false, reset: true, error: 'Bu işlemin süresi doldu. Baştan başla.' };
+    const res = await api('resend', { ticket: p.ticket, email: p.email });
+    if (res.ok && res.pending) { setPending(res); return { ok: true }; }
+    if (res.reset) ss.del(PEND_KEY);
+    return { ok: false, reset: !!res.reset, error: res.error || 'Kod gönderilemedi.' };
+  }
+  async function forgotPassword(id) {
+    const res = await api('forgot', { id: String(id).trim().toLowerCase() });
+    if (!res.ok || !res.pending) return { ok: false, error: res.error || 'Kod gönderilemedi.' };
+    setPending(res);
+    return { ok: true };
+  }
+  async function resetPassword(code, password, confirm) {
+    const p = pendingRegister();
+    if (!p) return { ok: false, reset: true, error: 'Bu işlemin süresi doldu. Baştan başla.' };
+    const pe = passwordError(password);
+    if (pe) return { ok: false, field: 'password', error: pe };
+    if (password !== confirm) return { ok: false, field: 'confirm', error: 'Şifreler eşleşmiyor.' };
+    return finishCode(await api('reset', { ticket: p.ticket, code, password, confirm }), false, () => 'Şifren değişti ve giriş yapıldı. Diğer cihazlardaki oturumların kapatıldı.');
+  }
+
   /* ---------- kayıt ----------
-     E-posta doğrulama kodu adımı, sunucuya e-posta gönderme (SMTP) bağlanınca geri gelecek.
-     O zamana kadar hesap doğrudan açılır ve "e-posta doğrulanmadı" olarak işaretlenir. */
+     E-posta servisi açıksa sunucu hesap yerine bilet döndürür ve hesap kod girilince açılır.
+     Servis kapalıysa hesap doğrudan açılır ve "e-posta doğrulanmadı" olarak işaretlenir. */
   async function startRegister(d) {
     const errors = validateRegister(d);
     if (Object.keys(errors).length) return { ok: false, errors };
@@ -141,15 +208,11 @@
       club: d.club || '', dept: d.dept || '', grad: !!d.grad, gradYear: d.gradYear || '', note: d.note || '',
       password: d.password, confirm: d.confirm, consent: !!d.consent
     });
+    if (res.ok && res.pending) { setPending(res); return { ok: true, pending: true }; }
     if (!res.ok || !res.account) return { ok: false, errors: res.errors || null, error: res.error || 'Kayıt tamamlanamadı.' };
     const a = res.account;
     // Kulüp başvurusu sunucuda bekleyen üyelik olarak liderin listesine düşer.
-    // Mezun doğrulaması henüz sunucuda değil: site yöneticisinin listesi şimdilik bu tarayıcıda.
-    if (a.role === 'uye' && a.grad) {
-      const apps = K.readApps().filter((x) => x.username !== a.username);
-      apps.push({ id: 'ap' + Date.now().toString(36), name: a.name, username: a.username, email: a.email, city: a.city, dept: a.dept, studentNo: a.studentNo, grad: a.grad, gradYear: a.gradYear, note: a.note, club: a.club, ts: Date.now(), status: a.grad ? 'review' : 'pending' });
-      K.writeApps(apps);
-    }
+    // Mezuniyet bir beyandır: doğrulaması henüz yok, yetkililere "beyan, doğrulanmadı" diye gösterilir.
     ls.del(KEYS.account);                     // yeni hesap: çalışma alanı sıfırdan kurulur
     setSignedIn(a, false);
     flash(`Hesabın oluşturuldu. Hoş geldin, ${a.name.split(' ')[0]}!`);
@@ -157,40 +220,48 @@
     return { ok: true, created: true };
   }
   const register = startRegister;
-  // E-posta kodu adımı şimdilik kapalı (yukarıya bak)
-  const pendingRegister = () => null;
-  const verifyRegister = async () => ({ ok: false, error: 'E-posta doğrulama henüz açık değil.', reset: true });
-  const resendCode = () => ({ ok: false, error: 'E-posta doğrulama henüz açık değil.' });
-  const cancelRegister = () => {};
 
   /* ---------- giriş / çıkış ---------- */
   async function login(id, pw, remember) {
     if (String(pw).length > PW_MAX) return { ok: false, error: 'E-posta / kullanıcı adı veya şifre hatalı.' };
     const res = await api('login', { id: String(id).trim().toLowerCase(), password: pw, remember: !!remember });
+    if (res.ok && res.pending) { setPending(res); return { ok: true, pending: true }; }   // e-posta henüz doğrulanmamış
     if (!res.ok || !res.account) return { ok: false, error: res.error || 'Giriş yapılamadı.' };
     setSignedIn(res.account, remember);
     flash(`Tekrar hoş geldin, ${res.account.name.split(' ')[0]}!`);
-    go('#/akis');
+    go(home(res.account));
     return { ok: true };
   }
-  async function logout() {
-    if (mode === 'account') {
-      await api('logout', {});                // sunucu yanıt vermese de bu tarayıcıdaki oturum kapanır
-      clearLocal(); flash('Çıkış yapıldı.'); go('#/giris');
-    } else { K.state.onboarded = false; K.save(); flash('Demodan çıkıldı.'); go('#/giris'); }
+  // Oturum çerezini yalnızca sunucu silebilir: yanıt gelmediyse "çıkış yapıldı" denmez
+  async function endSession(force) {
+    if (!session()) return true;
+    const res = await api('logout', {});
+    if (res.ok || res.status === 401 || force) { clearLocal(); return true; }
+    const msg = 'Çıkış yapılamadı, oturumun hâlâ açık. Bağlantını kontrol edip tekrar dene.';
+    if (window.App && window.App.toast) window.App.toast(msg, 'info'); else window.alert(msg);
+    return false;
   }
-  async function deleteAccount() {
-    const res = await api('delete', {});
-    if (!res.ok) { window.alert(res.error || 'Hesap silinemedi.'); return; }
-    const u = auth && auth.account && auth.account.username;
-    if (u) K.writeApps(K.readApps().filter((x) => x.username !== u));
+  // force: sunucu oturumu zaten bitirmiş (401)
+  async function logout(force) {
+    if (!await endSession(force === true)) return false;
+    if (mode === 'account') { clearLocal(); flash(force === true ? 'Oturumun sona erdi. Tekrar giriş yap.' : 'Çıkış yapıldı.'); }
+    else { K.state.onboarded = false; K.save(); flash('Demodan çıkıldı.'); }
+    go('#/giris');
+    return true;
+  }
+  // Hata metni döner; başarılıysa sayfa girişe yönlenir
+  async function deleteAccount(password) {
+    const res = await api('delete', { password });
+    if (!res.ok) return res.error || 'Hesap silinemedi.';
     clearLocal();
     ls.del(KEYS.account); ls.del(OWNER_KEY);
     ls.set(KEYS.active, 'demo');
     flash('Hesabın ve tüm verilerin silindi.');
     go('#/giris');
+    return '';
   }
-  function switchToDemo(role) {
+  async function switchToDemo(role) {
+    if (!await endSession()) return;          // demoya geçen kişi hesabını açık bırakmasın
     const s = readJSON(ls, KEYS.demo) || window.SEED();
     s.onboarded = true; s.role = K.ROLES[role] ? role : 'uye';
     ls.set(KEYS.demo, JSON.stringify(s));
@@ -237,7 +308,7 @@
   window.Auth = {
     sampleOpen, loginSample,
     mode, strength, validateRegister, eduOf, EDU: EDU.map((x) => ({ ...x })),
-    startRegister, verifyRegister, resendCode, cancelRegister, pendingRegister,
+    startRegister, verifyRegister, resendCode, cancelRegister, pendingRegister, forgotPassword, resetPassword,
     account: () => (auth && auth.account) || null,
     session,
     isAuthed: () => (mode === 'account' ? !!session() : !!K.state.onboarded),

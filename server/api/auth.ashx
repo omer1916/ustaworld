@@ -1,5 +1,5 @@
 ﻿<%@ WebHandler Language="C#" Class="AuthHandler" %>
-// Ustaworld · hesap API'si: /api/auth.ashx?op=me | register | login | logout | change-password | profile | delete
+// Ustaworld · hesap API'si: /api/auth.ashx?op=me | register | verify | resend | login | forgot | reset | logout | change-password | profile | delete
 // Okuma (me) GET ile, diğer her şey POST + "X-Ustaworld: 1" başlığıyla yapılır.
 using System;
 using System.Collections.Generic;
@@ -16,6 +16,10 @@ public class AuthHandler : IHttpHandler
         try
         {
             string op = ctx.Request.QueryString["op"] ?? "";
+            // Gövde, veritabanı bağlantısı açılmadan okunur: yavaş gönderilen istek bağlantı tutamaz
+            Dictionary<string, object> body = null;
+            if (op != "me") { Api.RequireWrite(ctx); body = Api.ReadBody(ctx); }
+            if (op == "logout") Api.ClearSessionCookie(ctx);   // veritabanına ulaşılamasa da çerez silinir
             Schema.Ensure();
             object result;
             using (SqlConnection conn = Db.Open())
@@ -29,12 +33,14 @@ public class AuthHandler : IHttpHandler
                 }
                 else
                 {
-                    Api.RequireWrite(ctx);
-                    Dictionary<string, object> body = Api.ReadBody(ctx);
                     switch (op)
                     {
                         case "register": result = Accounts.Register(ctx, conn, body); break;
                         case "login": result = Accounts.Login(ctx, conn, body); break;
+                        case "verify": result = Accounts.Verify(ctx, conn, body); break;
+                        case "resend": result = Codes.Resend(ctx, conn, body); break;
+                        case "forgot": result = Accounts.Forgot(ctx, conn, body); break;
+                        case "reset": result = Accounts.Reset(ctx, conn, body); break;
                         case "logout":
                             Accounts.EndSession(ctx, conn);
                             Dictionary<string, object> r = new Dictionary<string, object>();
@@ -43,7 +49,7 @@ public class AuthHandler : IHttpHandler
                             break;
                         case "change-password": result = Accounts.ChangePassword(ctx, conn, body); break;
                         case "profile": result = Accounts.UpdateProfile(ctx, conn, body); break;
-                        case "delete": result = Accounts.Delete(ctx, conn); break;
+                        case "delete": result = Accounts.Delete(ctx, conn, body); break;
                         default: throw new ApiException(404, Api.Err("Bilinmeyen işlem."));
                     }
                 }

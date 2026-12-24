@@ -1,6 +1,11 @@
 ﻿<%@ WebHandler Language="C#" Class="DataHandler" %>
 // Ustaworld · paylaşılan içerik API'si: /api/data.ashx?op=state | post | post-edit | post-delete | like | join | leave | rsvp | upload-url
+//   | event-create | event-edit | event-delete | event-social (topluluk yetkilileri; Events.cs)
+//   | admin-overview | admin-users | admin-advisor (yalnızca site yöneticisi; Admin.cs)
 //   | member-decide | mod-set | lead-assign | event-decide (topluluk yetkilileri; yetki Teams.cs'te denetlenir)
+//   | item-save | item-act | item-del | ad-hit | sponsor-add (ihtiyaç, ilan, reklam, proje, eğitim, etiket, şikâyet…; Items.cs)
+//   | follow | follower-remove | block | people | person | prefs-set | photo-set | notices-read (People.cs)
+//   | poll | chat-send | chat-older | chat-read | chat-mute (mesajlar; Chat.cs)
 // Okuma (state) GET ile, diğer her şey POST + "X-Ustaworld: 1" başlığıyla yapılır. Hepsi oturum ister.
 using System;
 using System.Collections.Generic;
@@ -17,6 +22,9 @@ public class DataHandler : IHttpHandler
         try
         {
             string op = ctx.Request.QueryString["op"] ?? "";
+            // Gövde, veritabanı bağlantısı açılmadan okunur: yavaş gönderilen istek bağlantı tutamaz
+            Dictionary<string, object> body = null;
+            if (op != "state") { Api.RequireWrite(ctx); body = Api.ReadBody(ctx); }
             Schema.Ensure();
             object result;
             using (SqlConnection conn = Db.Open())
@@ -24,8 +32,6 @@ public class DataHandler : IHttpHandler
                 if (op == "state") result = Social.State(ctx, conn);
                 else
                 {
-                    Api.RequireWrite(ctx);
-                    Dictionary<string, object> body = Api.ReadBody(ctx);
                     switch (op)
                     {
                         case "post": result = Social.CreatePost(ctx, conn, body); break;
@@ -40,6 +46,36 @@ public class DataHandler : IHttpHandler
                         case "mod-set": result = Teams.ModSet(ctx, conn, body); break;
                         case "lead-assign": result = Teams.LeadAssign(ctx, conn, body); break;
                         case "event-decide": result = Teams.EventDecide(ctx, conn, body); break;
+                        case "event-create": result = EventStore.Create(ctx, conn, body); break;
+                        case "event-edit": result = EventStore.Edit(ctx, conn, body); break;
+                        case "event-delete": result = EventStore.Delete(ctx, conn, body); break;
+                        case "event-social": result = EventStore.SocialSet(ctx, conn, body); break;
+                        case "admin-overview": result = Admin.Overview(ctx, conn); break;
+                        case "admin-users": result = Admin.Users(ctx, conn, body); break;
+                        case "admin-user": result = Admin.UserInfo(ctx, conn, body); break;
+                        case "admin-user-del": result = Admin.UserDelete(ctx, conn, body); break;
+                        case "admin-communities": result = Admin.Communities(ctx, conn); break;
+                        case "admin-community": result = Admin.Community(ctx, conn, body); break;
+                        case "admin-sponsors": result = Admin.Sponsors(ctx, conn); break;
+                        case "admin-advisor": result = Admin.AdvisorSet(ctx, conn, body); break;
+                        case "item-save": result = Items.Save(ctx, conn, body); break;
+                        case "item-act": result = Items.Act(ctx, conn, body); break;
+                        case "item-del": result = Items.Delete(ctx, conn, body); break;
+                        case "ad-hit": result = Items.AdHit(ctx, conn, body); break;
+                        case "sponsor-add": result = Items.SponsorAdd(ctx, conn, body); break;
+                        case "follow": result = People.Follow(ctx, conn, body); break;
+                        case "follower-remove": result = People.FollowerRemove(ctx, conn, body); break;
+                        case "block": result = People.Block(ctx, conn, body); break;
+                        case "people": result = People.Search(ctx, conn, body); break;
+                        case "person": result = People.One(ctx, conn, body); break;
+                        case "prefs-set": result = People.PrefsSet(ctx, conn, body); break;
+                        case "photo-set": result = People.PhotoSet(ctx, conn, body); break;
+                        case "notices-read": result = People.NoticesRead(ctx, conn, body); break;
+                        case "poll": result = Chat.Poll(ctx, conn, body); break;
+                        case "chat-send": result = Chat.Send(ctx, conn, body); break;
+                        case "chat-older": result = Chat.Older(ctx, conn, body); break;
+                        case "chat-read": result = Chat.Read(ctx, conn, body); break;
+                        case "chat-mute": result = Chat.Mute(ctx, conn, body); break;
                         default: throw new ApiException(404, Api.Err("Bilinmeyen işlem."));
                     }
                 }

@@ -9,11 +9,12 @@
 ## Yerelde nasıl açılır?
 
 - **En kolayı:** `index.html` dosyasına çift tıklayın.
-- **Yerel sunucuyla** (telefondan aynı ağ üzerinden açmak için):
+- **Yerel sunucuyla:**
   ```bash
-  python -m http.server 5173
+  python -m http.server 5173 --bind 127.0.0.1
   ```
-  Ardından `http://localhost:5173` adresine gidin. Telefondan açmak için `http://<bilgisayarın-IP-adresi>:5173` adresini kullanın; bunun için sunucuyu `--bind 0.0.0.0` ile başlatın.
+  Ardından `http://localhost:5173` adresine gidin.
+- **Telefondan denemek için** proje klasörünü ağa açmayın: içinde `.git` ve varsa şifreli `server/web.config` bulunur. Yalnızca `index.html` ile `assets` klasörünü boş bir klasöre kopyalayıp sunucuyu orada `--bind 0.0.0.0` ile başlatın, ardından `http://<bilgisayarın-IP-adresi>:5173` adresini açın.
 
 İlk açılışta tanıtım sayfası gelir. Platforma iki yoldan girilir:
 
@@ -27,26 +28,33 @@ Demo verileri örnektir ve yalnızca tarayıcıda durur. Gerçek hesapta örnek 
 | Dosya | Görev |
 |---|---|
 | `server/api/auth.ashx` | kayıt, giriş, oturum, şifre, profil, hesap silme |
-| `server/api/data.ashx` | gönderi, beğeni, üyelik, etkinlik kaydı, onaylar, görevler, fotoğraf yükleme izni |
+| `server/api/data.ashx` | gönderi, duyuru, beğeni, üyelik, etkinlik ve kaydı, onaylar, görevler, fotoğraf yükleme izni |
 | `server/App_Code/Teams.cs` | danışman, lider ve moderatör yetkileri |
+| `server/App_Code/Events.cs` | sitede oluşturulan etkinlikler |
+| `server/App_Code/Items.cs` | ihtiyaç ve destek, ilan, reklam, öne çıkarma, sponsor sayfası, eğitim, proje, dergi, etiket, şikâyet, belge |
+| `server/App_Code/People.cs` | takip, engelleme, üye listesi, profil, tercihler, bildirimler |
+| `server/App_Code/Chat.cs` | kişi, topluluk ve proje sohbetleri |
+| `server/App_Code/Guard.cs` | deneme sınırları ve şifre doğrulama |
+| `server/App_Code/Mail.cs` | e-posta gönderimi (Brevo ya da SMTP) |
+| `server/App_Code/Codes.cs` | tek kullanımlık doğrulama ve şifre sıfırlama kodları |
+| `server/App_Code/Uploads.cs` | fotoğraf kotası, sahipsiz ve silinen dosyaların temizliği |
 | `server/App_Code/R2.cs` | Cloudflare R2 için imzalı yükleme adresleri |
 | `server/App_Code/Schema.cs` | tabloları ilk istekte oluşturur |
 
-**Kurulum:** `server/` içindeki dosyalar site köküne kopyalanır; `web.config.example`, `web.config` adıyla kaydedilip veritabanı bilgisi, R2 anahtarları ve `Advisors` (danışman akademisyenler) doldurulur. `web.config` depoya eklenmez.
-
-**Henüz tarayıcıda çalışan bölümler:** sponsor ve ilan işlemleri, eğitimler, mesajlaşma, etiketler, şikâyetler, site yöneticisi ekranı, mezun doğrulaması ve profil belgeleri. Bunlar diğer kullanıcılara ulaşmaz.
+**Kurulum:** `server/` içindeki dosyalar site köküne kopyalanır; `web.config.example`, `web.config` adıyla kaydedilip veritabanı bilgisi, R2 anahtarları, e-posta ayarları `Advisors` (danışman akademisyenler) ve `SiteAdmins` (site yöneticilerinin e-postaları) doldurulur. `web.config` depoya eklenmez.
 
 ## Güvenlik
 
 - Şifre sunucuda **PBKDF2-SHA256, 210.000 tur** ve rastgele tuzla özetlenir.
-- 5 hatalı denemede giriş kilitlenir; süre her kilitte ikiye katlanır (30 sn → en fazla 15 dk).
+- 5 hatalı denemede giriş, o hesap ve bağlantı adresi için kilitlenir (başkası hesabını kilitleyemez); süre her kilitte ikiye katlanır (30 sn → en fazla 15 dk).
 - Oturum `HttpOnly` çerezdedir; veritabanında yalnızca belirtecin özeti durur.
 - Yetki her istekte sunucuda denetlenir. Yazma istekleri POST ve özel başlık ister (CSRF koruması).
-- E-posta doğrulaması henüz yoktur; öğrenci numarası ve personel e-postası kanıtlanmış sayılmaz.
+- E-posta servisi açıkken hesap, üniversite e-postasına giden 6 haneli kod girilmeden açılmaz; kod 15 dakika ve 5 deneme geçerlidir, veritabanında yalnızca özeti durur. Şifre sıfırlama da aynı yolla yapılır. Servis ayarlanmadıysa hesaplar "doğrulanmadı" olarak açılır.
 - Bağlantıdan (URL) gelen değerler beyaz listeyle sınırlanır, ekrana yazılan tüm içerik kaçışlanır (XSS koruması).
 - DOM'a giren tüm HTML tek bir yardımcıdan (`core.js › setHTML`) geçer: betik çalıştırmayan ayrı bir belgede (`DOMParser`) ayrıştırılıp sayfaya taşınmadan önce temizlenir: `script`/`iframe` gibi etiketler, `on*` öznitelikleri ve `javascript:` adresleri silinir; kodda hiç `innerHTML` kullanılmaz. **Trusted Types** zorunludur; bu yardımcı dışındaki her HTML yazımı tarayıcı tarafından engellenir.
 - İçerik Güvenliği Politikası (CSP) yalnızca sitenin kendi betiklerine izin verir; satır içi betik, `eval`, çerçeve, eklenti ve form gönderimi kapalıdır; ağ isteği yalnızca siteye ve R2'ye yapılabilir. `'unsafe-inline'` yalnızca `style=""` özniteliklerine açıktır.
-- Gönderi fotoğrafları küçültülmeden yüklenir; JPEG, PNG ve WebP'de **EXIF/GPS bilgisi önce tarayıcıda silinir**.
+- Gönderi fotoğrafları küçültülmeden yüklenir; **konum, cihaz ve diğer üst veriler önce tarayıcıda silinir** (yalnızca görüntü için gereken bölümler geçer).
+- Başkalarına ait sunucu verileri (gönderi, başvuru, kayıt yanıtı) tarayıcı deposuna yazılmaz; hesap silmek için şifre istenir.
 
 GitHub Pages özel HTTP başlığı ayarlamaya izin vermez. `frame-ancestors`, `X-Content-Type-Options`, `Permissions-Policy`, HSTS gibi başlıklar `_headers` dosyasında hazırdır; site Netlify veya Cloudflare Pages'e taşınırsa otomatik uygulanır.
 
@@ -97,6 +105,7 @@ assets/js/auth.js       hesap, kayıt, giriş ve oturum (sunucuya bağlı)
 assets/js/sync.js       sunucudaki içerik, görev ve onayların eşitlenmesi
 assets/js/views.js      ekranlar
 assets/js/app.js        yönlendirme ve etkileşimler
+assets/js/live.js       hesapla girilince sunucuya giden işlemler (mesaj, ilan, reklam, takip…)
 server/                 ASP.NET arka ucu
 ```
 

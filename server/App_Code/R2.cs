@@ -19,7 +19,9 @@ public static class R2
 
     public static string AccountId { get { return Setting("R2AccountId"); } }
     public static string Bucket { get { return Setting("R2Bucket"); } }
-    // Herkese açık okuma adresi, örn. https://pub-xxxx.r2.dev (sonunda / olmadan)
+    // İsteğe bağlı herkese açık okuma adresi (R2'ye bağlanan kendi alan adın, sonunda / olmadan).
+    // Boşsa fotoğraflar süreli imzalı adresle okunur ve depo dışarıya kapalı kalabilir.
+    // pub-xxxx.r2.dev kullanma: Türkiye'de bazı bağlantılardan açılmıyor (24.12.2026'da denendi) ve hız sınırı var.
     public static string PublicBase { get { return Setting("R2PublicBase").TrimEnd('/'); } }
 
     public static bool Configured
@@ -27,13 +29,19 @@ public static class R2
         get
         {
             return AccountId.Length > 0 && Bucket.Length > 0 && Setting("R2AccessKeyId").Length > 0 &&
-                   Setting("R2SecretAccessKey").Length > 0 && PublicBase.StartsWith("https://");
+                   Setting("R2SecretAccessKey").Length > 0;
         }
     }
 
     private static string Host { get { return AccountId + ".r2.cloudflarestorage.com"; } }
 
-    public static string PublicUrl(string key) { return PublicBase + "/" + key; }
+    // Fotoğrafı gösterme adresi. İmza günün başına yuvarlanır: gün içinde adres değişmez, tarayıcı fotoğrafı yeniden indirmez.
+    // İki gün geçerlidir; gece yarısından hemen önce açılan sayfada da en az 24 saat çalışır.
+    public static string PublicUrl(string key)
+    {
+        if (PublicBase.StartsWith("https://")) return PublicBase + "/" + key;
+        return Configured ? Presign(DateTime.UtcNow.Date, "GET", key, 2 * 86400, null, -1) : "";
+    }
 
     // Yükleme adresi: içerik türü ve boyutu imzaya dahildir; tarayıcı başka tür ya da boyutta dosya gönderemez
     public static string PresignPut(string key, string contentType, long size)
@@ -43,10 +51,10 @@ public static class R2
 
     public static string PresignDelete(string key) { return Presign(DateTime.UtcNow, "DELETE", key, 300, null, -1); }
 
-    // Gönderi silinince fotoğrafı depodan da sil (başarısız olursa yalnızca yer kaplar; gönderi yine silinir)
-    public static void TryDelete(string key)
+    // Dosyayı depodan sil; başarısızsa false döner ve Uploads.Sweep sonra yeniden dener
+    public static bool TryDelete(string key)
     {
-        if (!Configured) return;
+        if (!Configured) return false;
         try
         {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2
@@ -54,8 +62,9 @@ public static class R2
             req.Method = "DELETE";
             req.Timeout = 8000;
             using (WebResponse res = req.GetResponse()) { }
+            return true;
         }
-        catch (Exception) { /* yok sayılır */ }
+        catch (Exception) { return false; }
     }
 
     internal static string Presign(DateTime now, string method, string key, int expires, string contentType, long size)

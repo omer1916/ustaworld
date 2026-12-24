@@ -38,6 +38,54 @@
   }
 
   /* ---------------- durum ---------------- */
+  /* Tarayıcıya yazılacak hal: sunucudan gelen başkalarına ait veriler (gönderiler, başvurular, öğrenci numaraları,
+     kayıt formu yanıtları, üye listeleri) diske yazılmaz; her açılışta sunucudan yeniden gelir. Böylece ortak
+     bilgisayarda çıkış yapıldıktan sonra geride kalmaz. Kullanıcının kendi taslak ve belgeleri yerelde durur. */
+  // Hesap modunda bu listelerin tamamı sunucudan gelir: açılışta boşaltılır, tarayıcıya da yazılmaz (sync.js doldurur)
+  const SERVER_LISTS = ['ads', 'promos', 'needs', 'listings', 'trainings', 'projects', 'magazines', 'tags', 'followedTags', 'formTemplates', 'reports', 'audit', 'feedback', 'stories', 'conversations', 'notifications', 'docs', 'tagAlerts', 'schedule'];
+  function dropServerData(s) {
+    SERVER_LISTS.forEach((k) => { s[k] = []; });
+    s.pages = {}; s.myPage = '';
+    s.connections = { incoming: [], sent: [], suggestions: [], friends: [], followers: [] };
+    s.academics = (s.academics || []).filter((a) => a.id === 'akme');
+    s.sitePages = { ...window.SEED().sitePages, team: [], domain: '' };
+    s.privacy = { ...s.privacy, blocked: [], blockedIds: [] };
+    return s;
+  }
+  function pack(s) {
+    const srv = (s.posts || []).filter((p) => p.srv);
+    if (srv.length) {
+      const keep = new Set(s.srvSaved || []);
+      srv.forEach((p) => (p.saved ? keep.add(p.id) : keep.delete(p.id)));
+      s.srvSaved = [...keep].slice(-500);
+    }
+    const out = dropServerData({ ...s, users: undefined });
+    out.posts = (s.posts || []).filter((p) => !p.srv);
+    out.memberRequests = (s.memberRequests || []).filter((x) => !x.srv);
+    out.events = (s.events || []).map((e) => ({ ...e, responses: (e.responses || []).filter((r) => !r.srv), ratings: [] }));
+    const local = (id) => !/^x\d+$/.test(id);
+    out.communities = {};
+    Object.keys(s.communities || {}).forEach((id) => {
+      const { roster, photo, cover, ...c } = s.communities[id];
+      out.communities[id] = { ...c, admins: (c.admins || []).filter(local), moderators: (c.moderators || []).filter(local) };
+    });
+    const rest = JSON.stringify(out);
+    // Sunucudaki kişiler: yalnızca yerelde adı geçenler (ör. takip edilenler) ve yalnızca herkese açık alanları
+    const users = {};
+    Object.keys(s.users || {}).forEach((id) => {
+      if (local(id)) { const { photo, cover, ...u } = s.users[id]; users[id] = u; return; }
+      if (!rest.includes(`"${id}"`)) return;
+      const { studentNo, grad, gradYear, phone, docs, photo, cover, ...u } = s.users[id];
+      users[id] = u;
+    });
+    return rest.slice(0, -1) + ',"users":' + JSON.stringify(users) + '}';
+  }
+  // Önceki sürümün diske yazdığı sunucu verilerini temizle (hangi modda açılırsa açılsın)
+  try {
+    const old = localStorage.getItem(KEYS.account);
+    if (old && /"srv":true|"roster":/.test(old)) localStorage.setItem(KEYS.account, pack(JSON.parse(old)));
+  } catch (e) { try { localStorage.removeItem(KEYS.account); } catch (x) { /* depolama kapalı */ } }
+
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
@@ -202,9 +250,18 @@
     state.realV = 1;
   }
 
+  // Gerçek hesapta örnek sponsor, reklam, ilan, sohbet vb. hiçbir zaman gösterilmez; gerçekleri sunucudan gelir
+  if (mode === 'account') {
+    dropServerData(state);
+    (state.events || []).forEach((e) => { e.sponsors = []; e.ratings = []; });
+    Object.values(state.communities || {}).forEach((c) => { c.sponsors = []; delete c.photo; delete c.cover; });
+    Object.values(state.users || {}).forEach((u) => { u.tags = []; });
+    state.connections.incoming = [];
+  }
+
   let warnedQuota = false;
   function save(quiet) {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
+    try { localStorage.setItem(KEY, mode === 'account' ? pack(state) : JSON.stringify(state)); return true; }
     catch (e) {
       if (!quiet && !warnedQuota) { warnedQuota = true; App.toast('Tarayıcı depolama alanı doldu; son değişiklikler yalnızca bu oturumda saklanacak.', 'info'); }
       return false;
@@ -339,7 +396,14 @@
     MANAGED.splice(0, MANAGED.length, ...ids);
   }
   recomputeManaged();
-  const BRAND_PAGE = 'kuzey';
+  // Sponsorun kendi sayfası: demoda örnek sayfa, hesapta sunucudaki sayfası (gelene kadar boş yer tutucu)
+  const isSponsorAccount = () => mode === 'account' && ((window.Auth && window.Auth.account && window.Auth.account()) || {}).role === 'marka';
+  const brandPage = () => {
+    if (mode !== 'account') return 'kuzey';
+    if (state.myPage && state.pages[state.myPage]) return state.myPage;
+    if (!state.pages.own) state.pages.own = { id: 'own', name: me().name, category: 'Sponsor', verified: true, followers: 0, following: false, hue: 3, scene: 'city', desc: '', city: '', closed: true };
+    return 'own';
+  };
   const role = () => state.role;
   // Lider yetkisi: topluluk yöneticisi ve akademisyen (akademisyen ayrıca topluluğu silebilir)
   const leads = () => state.role === 'yonetici' || state.role === 'akademisyen';
@@ -355,11 +419,12 @@
   /* Profil görünürlüğü yalnızca kişisel bilgileri (öğrenci numarası, telefon) kapsar; gönderiler ve
      paylaşımlar her zaman görünür. Herkes: herkes · Topluluklar: ortak topluluktakiler ve yetkililer ·
      Yetkililer: moderatör, topluluk yöneticisi, akademisyen ve sponsorlar. */
-  const VIS_DESC = { Herkes: 'Platformdaki herkes', Topluluklar: 'Ortak topluluklarındaki üyeler ve yetkililer', Yetkililer: 'Yalnızca moderatörler, topluluk yöneticileri, akademisyenler ve sponsorlar' };
+  const VIS_DESC = { Herkes: 'Platformdaki herkes', Topluluklar: 'Ortak topluluklarındaki üyeler ve yetkililer', Yetkililer: mode === 'account' ? 'Yalnızca üyesi olduğun toplulukların yetkilileri ve site yöneticisi' : 'Yalnızca moderatörler, topluluk yöneticileri, akademisyenler ve sponsorlar' };
   const visibilityOf = (u) => (u && u.id === state.me ? state.privacy.visibility : (u && u.visibility)) || 'Topluluklar';
   const canSeePrivate = (u) => {
     if (!u) return false;
     if (u.id === state.me) return true;
+    if (mode === 'account') return !!u.open;   // sunucu yalnızca görme hakkı olana gönderir
     const v = visibilityOf(u);
     const staff = isManager() || isAcademic() || isBrand();
     if (v === 'Herkes' || staff) return true;
@@ -369,7 +434,7 @@
   // Etkinlik katılım kapsamı: 'herkes' ya da yalnızca düzenleyen toplulukların üyeleri
   // Bildirimin hedef rolü (yoksa herkese): sponsor desteği yöneticiye, onay sonucu sponsora gider
   // Akademisyen lider yetkisi taşıdığı için yöneticiye giden bildirimleri de görür
-  const myNotifs = () => state.notifications.filter((n) => (!n.for || n.for.includes(state.role) || (state.role === 'akademisyen' && n.for.includes('yonetici'))) && (!n.site || isSite()));
+  const myNotifs = () => state.notifications.filter((n) => (mode !== 'account' || !state.notifSettings || state.notifSettings[n.type] !== false) && (!n.for || n.for.includes(state.role) || (state.role === 'akademisyen' && n.for.includes('yonetici'))) && (!n.site || isSite()));
   const pendingPledges = (n) => (n.pledges || []).filter((p) => p.status === 'pending');
   const canApproveSupport = (n) => !!n && isAdmin() && MANAGED.includes(n.community);
   const membersOnly = (e) => !!e && e.audience === 'uyeler';
@@ -378,6 +443,10 @@
   // Topluluk ayarı: üyeler toplulukta paylaşım yapabilir mi (yönetici ve moderatörler her zaman yapabilir)
   const manages = (id) => isManager() && MANAGED.includes(id);
   const canPostIn = (c) => !!c && c.joined && (c.memberPosts !== false || manages(c.id));
+  // Sunucudaki site yöneticisi hesabı (web.config "SiteAdmins"). Yalnızca ekranı açar; yetkiyi her istekte sunucu denetler.
+  const siteAdmin = () => mode === 'account' && !!((window.Auth && window.Auth.account && window.Auth.account()) || {}).siteAdmin;
+  const roleLabel = (k) => (siteAdmin() && k === 'akademisyen' ? 'Site yöneticisi' : ROLES[k].label);
+  const manageLabel = () => 'Yönetim paneli';
   const isSite = () => !!(window.Admin && window.Admin.session());
 
   /* ---------------- etkinlik kayıt formu ---------------- */
@@ -394,8 +463,18 @@
     threads: { label: 'Threads', hosts: ['threads.net', 'threads.com'] }
   };
   const SOCIAL_MAX = 4;
+  // Eksik ya da http:// ile yazılan adres https'e çevrilir ("instagram.com/p/…" da kabul edilir)
+  const httpsOf = (u) => { const t = String(u || '').trim(); return !t ? '' : /^https?:\/\//i.test(t) ? t.replace(/^http:/i, 'https:') : /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : 'https://' + t; };
+  const SOCIAL_HELP = 'Instagram, X, TikTok, YouTube, LinkedIn, Facebook ya da Threads paylaşımının linkini yapıştır.';
+  // Kabul edilmeyen link için anlaşılır uyarı
+  const socialErr = (u) => {
+    let x; try { x = new URL(httpsOf(u)); } catch (e) { return SOCIAL_HELP; }
+    const h = x.hostname.toLowerCase();
+    const p = Object.values(SOCIALS).find((q) => q.hosts.some((d) => h === d || h.endsWith('.' + d)));
+    return p && x.pathname.length < 2 ? `Bu ${p.label} ana sayfası. Paylaşımın ya da hesabın kendi linkini yapıştır.` : SOCIAL_HELP;
+  };
   const socialOf = (u) => {
-    const s = safeUrl(u); if (!s || s.length > 300) return null;
+    const s = safeUrl(httpsOf(u)); if (!s || s.length > 300) return null;
     const x = new URL(s);
     if (x.username || x.password || x.port || x.pathname.length < 2) return null;
     const h = x.hostname.toLowerCase();
@@ -498,7 +577,8 @@
     return null;
   }
   // Yalnızca tarayıcıda yeniden çizilmiş (canvas) görsel kabul edilir
-  const safePhoto = (p) => (typeof p === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p) ? p : '');
+  // ya da depodaki (https) dosya adresi; adres ters eğik çizgi, tırnak ve boşluk içeremez
+  const safePhoto = (p) => (typeof p === 'string' && /^(data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+|https:\/\/[^\s"'<>\\()]+)$/.test(p) ? p : '');
   function avatar(ent, size = 'md', extra = '') {
     if (!ent) return '';
     const sq = ent.kind && ent.kind !== 'user' ? ' sq' : '';
@@ -715,9 +795,9 @@
     const all = Object.keys(ROLES).filter((k) => k !== 'site');
     if (mode !== 'account') return all;
     const acc = (window.Auth && window.Auth.account && window.Auth.account()) || {};
+    if (acc.role === 'marka') return ['marka'];   // sponsor hesabı yalnızca sayfası adına çalışır
     const me = state.me, comms = Object.values(state.communities);
     const set = new Set(['uye']);
-    if (acc.role === 'marka') set.add('marka');
     // Akademisyende iki seçenek: kişisel hesap ve yönettiği topluluklar (lider/moderatör görevleri de buraya katılır)
     if (acc.role === 'akademisyen' || acc.eduKind === 'personel') set.add('akademisyen');
     else {
@@ -730,25 +810,26 @@
   /* ---------------- dışa aktar ---------------- */
   /* ---------------- reklam & öne çıkarma ---------------- */
   const PROMO_PACKS = [{ days: 3, price: 149 }, { days: 7, price: 299 }, { days: 14, price: 499 }];
-  const liveAds = () => (state.ads || []).filter((a) => a.status === 'live' && state.pages[a.page]);
+  const liveAds = () => (state.ads || []).filter((a) => a.status === 'live' && (!a.until || a.until > Date.now()) && state.pages[a.page] && !state.pages[a.page].closed);
   const promoOf = (kind, id) => (state.promos || []).find((x) => x.kind === kind && x.target === id && x.status === 'live' && x.until > Date.now()) || null;
   const promoPending = (kind, id) => (state.promos || []).find((x) => x.kind === kind && x.target === id && x.status === 'review') || null;
 
   /* ---------------- eğitimler ---------------- */
   const instructorOf = (t) => !t || !t.instructor ? null : t.instructor.kind === 'academic' ? (() => { const a = (state.academics || []).find((x) => x.id === t.instructor.id); return a ? { kind: 'academic', name: a.title + ' ' + a.name, sub: a.dept || 'Akademisyen', a } : null; })() : (() => { const pg = state.pages[t.instructor.id]; return pg ? { kind: 'page', name: pg.name, sub: pg.category, pg } : null; })();
-  const isInstructor = (t) => !!t && !!t.instructor && ((t.instructor.kind === 'academic' && isAcademic() && (myAcademic() || {}).id === t.instructor.id) || (t.instructor.kind === 'page' && isBrand() && t.instructor.id === BRAND_PAGE));
+  const isInstructor = (t) => !!t && !!t.instructor && ((t.instructor.kind === 'academic' && isAcademic() && (myAcademic() || {}).id === t.instructor.id) || (t.instructor.kind === 'page' && isBrand() && t.instructor.id === brandPage()));
   const canCreateTraining = () => isAdmin() || isAcademic() || isBrand();
 
   /* ---------------- sertifikalar (bu site üzerinden kazanılan) ---------------- */
   // Geçmiş etkinliğe katılım ve tamamlanan eğitim, dijital PDF sertifika olarak profilde görünür
   function certsOf(uid) {
     const now = Date.now();
+    const far = mode === 'account' && uid !== state.me ? (state.users[uid] || {}) : null;   // başkasının katılımları profil isteğiyle gelir
     const out = [];
     state.events.filter((e) => e.start < now).forEach((e) => {
-      const ok = uid === state.me ? attendedEvent(e) : (e.responses || []).some((r) => r.user === uid && (r.status || 'approved') === 'approved') || (e.ratings || []).some((r) => r.user === uid);
+      const ok = far ? (far.events || []).includes(e.id) : uid === state.me ? attendedEvent(e) : (e.responses || []).some((r) => r.user === uid && (r.status || 'approved') === 'approved') || (e.ratings || []).some((r) => r.user === uid);
       if (ok) out.push({ id: 'ev-' + e.id, kind: 'event', title: e.title, by: e.communities.map((id) => (state.communities[id] || {}).name).filter(Boolean).join(' + '), ts: e.start, ref: e.id });
     });
-    (state.trainings || []).filter((t) => t.status === 'published' && t.start < now && (t.enrolled || []).includes(uid)).forEach((t) => {
+    (state.trainings || []).filter((t) => t.status === 'published' && t.start < now && (far ? (far.trainings || []).includes(t.id) : (t.enrolled || []).includes(uid))).forEach((t) => {
       const ins = instructorOf(t);
       out.push({ id: 'tr-' + t.id, kind: 'training', title: t.title, by: ins ? ins.name : '', hours: t.hours, ts: t.start, ref: t.id });
     });
@@ -765,7 +846,7 @@
 
   window.Core = {
     state, save, reset, mode, KEYS, buildWorkspace, allowedRoles, logo, wordmark, VIS_DESC, visibilityOf, canSeePrivate, $, $$, esc, setHTML, replaceHTML, appendHTML, lower, num, uid, initials, timeAgo, fmt, daysLeft,
-    ROLES, MANAGED, BRAND_PAGE, role, isManager, isAdmin, isBrand, isSite, isAcademic, myAcademic, advises, deleteCommunity, canMessage, manages, canPostIn, safeUrl, PROMO_PACKS, liveAds, promoOf, promoPending, instructorOf, isInstructor, canCreateTraining, certsOf, certCode, sponsorScore, SOCIALS, SOCIAL_MAX, socialOf, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, isPast, myRating, ratingStats, attendedEvent, canRate, tagLimit, userTags, myTags, checkTagLoad, sync,
+    ROLES, MANAGED, get BRAND_PAGE() { return brandPage(); }, isSponsorAccount, role, isManager, isAdmin, isBrand, isSite, siteAdmin, roleLabel, manageLabel, isAcademic, myAcademic, advises, deleteCommunity, canMessage, manages, canPostIn, safeUrl, PROMO_PACKS, liveAds, promoOf, promoPending, instructorOf, isInstructor, canCreateTraining, certsOf, certCode, sponsorScore, SOCIALS, SOCIAL_MAX, socialOf, socialErr, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, isPast, myRating, ratingStats, attendedEvent, canRate, tagLimit, userTags, myTags, checkTagLoad, sync,
     U, C, P, E, N, me, entity, avatar, safePhoto, verified, icon, sceneSVG, media, readApps, writeApps
   };
   syncApps();
