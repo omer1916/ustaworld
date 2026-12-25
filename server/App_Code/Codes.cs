@@ -145,7 +145,7 @@ public static class Codes
     private static void Deliver(SqlConnection conn, string kind, string email, int userId, string data, string code)
     {
         string subject, text;
-        const string foot = "\r\n\r\nBu işlemi sen başlatmadıysan bu iletiyi yok sayabilirsin; kodu kimseyle paylaşma.\r\n\r\nUstaworld · ustaworld.com.tr";
+        const string foot = "\r\n\r\nBu işlemi sen başlatmadıysan bu iletiyi yok sayabilirsin; kodu kimseyle paylaşma.\r\n\r\nUstaworld · ustaworld.net";
         if (kind == "reset")
         {
             if (userId == 0) return;                                // hesap yok: aynı yanıt verilir, ileti gitmez
@@ -158,7 +158,7 @@ public static class Codes
         if (kind == "register" && data.Length == 0)
         {
             subject = "Ustaworld'de zaten bir hesabın var";
-            text = "Merhaba,\r\n\r\nBu e-posta adresiyle yeni bir hesap açılmak istendi, ama adresin zaten kayıtlı. Giriş yapabilir ya da şifreni hatırlamıyorsan giriş ekranındaki \"Şifremi unuttum\" bağlantısını kullanabilirsin.\r\n\r\nBunu sen yapmadıysan bir şey yapman gerekmez.\r\n\r\nUstaworld · ustaworld.com.tr";
+            text = "Merhaba,\r\n\r\nBu e-posta adresiyle yeni bir hesap açılmak istendi, ama adresin zaten kayıtlı. Giriş yapabilir ya da şifreni hatırlamıyorsan giriş ekranındaki \"Şifremi unuttum\" bağlantısını kullanabilirsin.\r\n\r\nBunu sen yapmadıysan bir şey yapman gerekmez.\r\n\r\nUstaworld · ustaworld.net";
         }
         else
         {

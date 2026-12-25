@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://ustaworld.com.tr/sitemap.xml
+Sitemap: https://ustaworld.net/sitemap.xml

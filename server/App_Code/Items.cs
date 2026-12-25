@@ -1077,7 +1077,7 @@ public static class Items
             try
             {
                 Mail.Send(email, "Ustaworld sponsor hesabın açıldı",
-                    "Merhaba,\n\n" + x["name"] + " adına Ustaworld'de sponsor hesabı açıldı.\n\nŞifreni belirlemek için:\n1. ustaworld.com.tr adresinde Giriş yap sayfasını aç.\n2. \"Şifremi unuttum\" bağlantısına bas ve bu e-posta adresini yaz.\n3. Gelen kodla yeni şifreni belirle.\n\nBu hesabı sen istemediysen bu e-postayı yok sayabilirsin.");
+                    "Merhaba,\n\n" + x["name"] + " adına Ustaworld'de sponsor hesabı açıldı.\n\nŞifreni belirlemek için:\n1. ustaworld.net adresinde Giriş yap sayfasını aç.\n2. \"Şifremi unuttum\" bağlantısına bas ve bu e-posta adresini yaz.\n3. Gelen kodla yeni şifreni belirle.\n\nBu hesabı sen istemediysen bu e-postayı yok sayabilirsin.");
                 mailed = true;
             }
             catch (ApiException) { /* hesap açıldı; davet elle iletilebilir */ }

@@ -153,6 +153,26 @@ public static class People
         return Ok();
     }
 
+    // Site yöneticilerinin hesapları listede, aramada ve önerilerde yalnızca yöneticilere çıkar.
+    // Dönen değer NOT IN (...) içine yazılan, yalnızca sayılardan oluşan bir listedir.
+    private static string HiddenFrom(SqlConnection conn, int me)
+    {
+        List<string> ids = new List<string>(); ids.Add("0");
+        foreach (string part in (ConfigurationManager.AppSettings["SiteAdmins"] ?? "").Split(';'))
+        {
+            if (part.Trim().Length == 0) continue;
+            using (SqlCommand cmd = new SqlCommand("SELECT Id FROM dbo.Users WHERE Email = @e AND EmailVerified = 1", conn))
+            {
+                cmd.Parameters.Add("@e", SqlDbType.NVarChar, 254).Value = part.Trim();
+                object v = cmd.ExecuteScalar();
+                if (v == null) continue;
+                if ((int)v == me) return "0";
+                ids.Add(((int)v).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+        return string.Join(",", ids);
+    }
+
     /* ---------- state yanıtına eklenenler ---------- */
     private static List<int> Ints(SqlConnection conn, string sql, int me)
     {
@@ -177,7 +197,7 @@ public static class People
         using (SqlCommand cmd = new SqlCommand(
             "SELECT TOP 8 x.UserId, COUNT(*) FROM (SELECT TOP 2000 b.UserId FROM dbo.Memberships a JOIN dbo.Memberships b ON b.Community = a.Community AND b.UserId <> @me AND b.Status = 'member' " +
             "WHERE a.UserId = @me AND a.Status = 'member') x WHERE NOT EXISTS (SELECT 1 FROM dbo.Follows f WHERE f.UserId = @me AND f.TargetId = x.UserId) " +
-            "AND NOT EXISTS (SELECT 1 FROM dbo.Blocks k WHERE (k.UserId = @me AND k.TargetId = x.UserId) OR (k.UserId = x.UserId AND k.TargetId = @me)) GROUP BY x.UserId ORDER BY COUNT(*) DESC, NEWID()", conn))
+            "AND NOT EXISTS (SELECT 1 FROM dbo.Blocks k WHERE (k.UserId = @me AND k.TargetId = x.UserId) OR (k.UserId = x.UserId AND k.TargetId = @me)) AND x.UserId NOT IN (" + HiddenFrom(conn, me) + ") GROUP BY x.UserId ORDER BY COUNT(*) DESC, NEWID()", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
             using (SqlDataReader rd = cmd.ExecuteReader())
@@ -262,7 +282,7 @@ public static class People
         int page;
         if (!int.TryParse(Api.Str(d, "page"), out page) || page < 0 || page > 1000) page = 0;
         string where = "u.EduKind <> 'sponsor'" + (Mail.Configured ? " AND u.EmailVerified = 1" : "") +
-            " AND (@all = 1 OR u.Name LIKE @q OR u.Username LIKE @q OR u.City LIKE @q OR u.Dept LIKE @q) AND NOT EXISTS (SELECT 1 FROM dbo.Blocks k WHERE k.UserId = u.Id AND k.TargetId = @me)";
+            " AND (@all = 1 OR u.Name LIKE @q OR u.Username LIKE @q OR u.City LIKE @q OR u.Dept LIKE @q) AND NOT EXISTS (SELECT 1 FROM dbo.Blocks k WHERE k.UserId = u.Id AND k.TargetId = @me) AND u.Id NOT IN (" + HiddenFrom(conn, me) + ")";
         Dictionary<string, object> r = Ok();
         List<object> list = new List<object>();
         using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.Users u WHERE " + where + "; " + CardSql +
