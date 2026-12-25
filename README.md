@@ -3,7 +3,7 @@
 “Proje ön sunum” dosyasındaki 22 slaytta anlatılan sosyal içerik ve topluluk platformunun çalışan web uygulaması.
 Ön yüz saf HTML, CSS ve JavaScript; arka uç ASP.NET (C#) ve MSSQL.
 
-- **Site (hesap açılabilir, test yayını):** http://ustaworld.com.tr
+- **Site (hesap açılabilir, test yayını):** http://ustaworld.net
 - **Yalnızca demo (sunucusuz):** https://omer1916.github.io/ustaworld/
 
 ## Yerelde nasıl açılır?
