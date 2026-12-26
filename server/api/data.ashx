@@ -54,6 +54,7 @@ public class DataHandler : IHttpHandler
                         case "admin-users": result = Admin.Users(ctx, conn, body); break;
                         case "admin-user": result = Admin.UserInfo(ctx, conn, body); break;
                         case "admin-profile": result = Admin.ProfileSet(ctx, conn, body); break;
+                        case "admin-set": result = Admin.AdminSet(ctx, conn, body); break;
                         case "admin-user-del": result = Admin.UserDelete(ctx, conn, body); break;
                         case "admin-communities": result = Admin.Communities(ctx, conn); break;
                         case "admin-community": result = Admin.Community(ctx, conn, body); break;

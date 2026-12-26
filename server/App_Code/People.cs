@@ -106,18 +106,7 @@ public static class People
 
     public static void NoticeAdmins(SqlConnection conn, string kind, string text, string link, int who)
     {
-        foreach (string part in (ConfigurationManager.AppSettings["SiteAdmins"] ?? "").Split(';'))
-        {
-            if (part.Trim().Length == 0) continue;
-            int id;
-            using (SqlCommand cmd = new SqlCommand("SELECT Id FROM dbo.Users WHERE Email = @e AND EmailVerified = 1", conn))
-            {
-                cmd.Parameters.Add("@e", SqlDbType.NVarChar, 254).Value = part.Trim();
-                object v = cmd.ExecuteScalar();
-                id = v == null ? 0 : (int)v;
-            }
-            Notice(conn, id, kind, text, link, who, "");
-        }
+        foreach (int id in Teams.AdminIds(conn)) Notice(conn, id, kind, text, link, who, "");
     }
 
     public static List<object> Notices(SqlConnection conn, int me, HashSet<int> ids)
@@ -157,19 +146,10 @@ public static class People
     // Dönen değer NOT IN (...) içine yazılan, yalnızca sayılardan oluşan bir listedir.
     private static string HiddenFrom(SqlConnection conn, int me)
     {
+        HashSet<int> admins = Teams.AdminIds(conn);
+        if (admins.Contains(me)) return "0";
         List<string> ids = new List<string>(); ids.Add("0");
-        foreach (string part in (ConfigurationManager.AppSettings["SiteAdmins"] ?? "").Split(';'))
-        {
-            if (part.Trim().Length == 0) continue;
-            using (SqlCommand cmd = new SqlCommand("SELECT Id FROM dbo.Users WHERE Email = @e AND EmailVerified = 1", conn))
-            {
-                cmd.Parameters.Add("@e", SqlDbType.NVarChar, 254).Value = part.Trim();
-                object v = cmd.ExecuteScalar();
-                if (v == null) continue;
-                if ((int)v == me) return "0";
-                ids.Add(((int)v).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            }
-        }
+        foreach (int id in admins) ids.Add(id.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return string.Join(",", ids);
     }
 
@@ -215,13 +195,14 @@ public static class People
 
         // Eğitim verebilecek hocalar (e-postası doğrulanmış personel)
         List<object> academics = new List<object>();
-        using (SqlCommand cmd = new SqlCommand("SELECT TOP 200 u.Id, u.Name, u.Dept, u.Email FROM dbo.Users u WHERE u.EduKind = 'personel' AND (u.EmailVerified = 1 OR u.Id = @me) ORDER BY u.Name", conn))
+        HashSet<int> admins = Teams.AdminIds(conn);
+        using (SqlCommand cmd = new SqlCommand("SELECT TOP 200 u.Id, u.Name, u.Dept FROM dbo.Users u WHERE u.EduKind = 'personel' AND (u.EmailVerified = 1 OR u.Id = @me) ORDER BY u.Name", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
             using (SqlDataReader rd = cmd.ExecuteReader())
                 while (rd.Read())
                 {
-                    if (rd.GetInt32(0) != me && Teams.IsSiteAdmin(rd.GetString(3))) continue;
+                    if (rd.GetInt32(0) != me && admins.Contains(rd.GetInt32(0))) continue;
                     Dictionary<string, object> a = new Dictionary<string, object>();
                     a["id"] = rd.GetInt32(0); a["name"] = rd.GetString(1); a["dept"] = rd.GetString(2);
                     academics.Add(a);

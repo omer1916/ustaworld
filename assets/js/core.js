@@ -445,6 +445,7 @@
   const canPostIn = (c) => !!c && c.joined && (c.memberPosts !== false || manages(c.id));
   // Sunucudaki site yöneticisi hesabı (web.config "SiteAdmins"). Yalnızca ekranı açar; yetkiyi her istekte sunucu denetler.
   const siteAdmin = () => mode === 'account' && !!((window.Auth && window.Auth.account && window.Auth.account()) || {}).siteAdmin;
+  const siteOwner = () => siteAdmin() && !!window.Auth.account().siteOwner;   // yönetici yetkisini yalnızca asıl yönetici verir
   const roleLabel = (k) => (siteAdmin() && k === 'akademisyen' ? 'Site yöneticisi' : ROLES[k].label);
   const manageLabel = () => 'Yönetim paneli';
   const isSite = () => !!(window.Admin && window.Admin.session());
@@ -799,7 +800,7 @@
     const me = state.me, comms = Object.values(state.communities);
     const set = new Set(['uye']);
     // Akademisyende iki seçenek: kişisel hesap ve yönettiği topluluklar (lider/moderatör görevleri de buraya katılır)
-    if (acc.role === 'akademisyen' || acc.eduKind === 'personel') set.add('akademisyen');
+    if (acc.siteAdmin || acc.role === 'akademisyen' || acc.eduKind === 'personel') set.add('akademisyen');
     else {
       if (comms.some((c) => (c.admins || []).includes(me))) set.add('yonetici');
       if (comms.some((c) => (c.moderators || []).includes(me))) set.add('moderator');
@@ -846,7 +847,7 @@
 
   window.Core = {
     state, save, reset, mode, KEYS, buildWorkspace, allowedRoles, logo, wordmark, VIS_DESC, visibilityOf, canSeePrivate, $, $$, esc, setHTML, replaceHTML, appendHTML, lower, num, uid, initials, timeAgo, fmt, daysLeft,
-    ROLES, MANAGED, get BRAND_PAGE() { return brandPage(); }, isSponsorAccount, role, isManager, isAdmin, isBrand, isSite, siteAdmin, roleLabel, manageLabel, isAcademic, myAcademic, advises, deleteCommunity, canMessage, manages, canPostIn, safeUrl, PROMO_PACKS, liveAds, promoOf, promoPending, instructorOf, isInstructor, canCreateTraining, certsOf, certCode, sponsorScore, SOCIALS, SOCIAL_MAX, socialOf, socialErr, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, isPast, myRating, ratingStats, attendedEvent, canRate, tagLimit, userTags, myTags, checkTagLoad, sync,
+    ROLES, MANAGED, get BRAND_PAGE() { return brandPage(); }, isSponsorAccount, role, isManager, isAdmin, isBrand, isSite, siteAdmin, siteOwner, roleLabel, manageLabel, isAcademic, myAcademic, advises, deleteCommunity, canMessage, manages, canPostIn, safeUrl, PROMO_PACKS, liveAds, promoOf, promoPending, instructorOf, isInstructor, canCreateTraining, certsOf, certCode, sponsorScore, SOCIALS, SOCIAL_MAX, socialOf, socialErr, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, isPast, myRating, ratingStats, attendedEvent, canRate, tagLimit, userTags, myTags, checkTagLoad, sync,
     U, C, P, E, N, me, entity, avatar, safePhoto, verified, icon, sceneSVG, media, readApps, writeApps
   };
   syncApps();

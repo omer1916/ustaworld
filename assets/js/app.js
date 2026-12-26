@@ -628,7 +628,17 @@
       <dl class="kv">${row('E-posta', u.email)}${row('Telefon', u.phone)}${row('Öğrenci no', u.studentNo)}${row('Bölüm', u.dept)}${row('Şehir', u.city)}${u.grad ? row('Mezuniyet yılı', u.gradYear) : ''}${row('Kayıt tarihi', day(u.created))}${row('Son giriş', day(u.lastLogin))}
       ${row('Topluluklar', u.communities.map((c) => name(c.id) + (c.status === 'pending' ? ' (onay bekliyor)' : '')).join(', '))}${row('Görevler', Object.keys(u.roles).map((c) => `${name(c)} (${ROLE[u.roles[c]] || u.roles[c]})`).join(', '))}
       ${row('Gönderi', String(n.posts))}${row('Katıldığı etkinlik', String(n.events))}${row('Yaptığı şikâyet', String(n.reports))}</dl>
-      ${u.note ? `<div><b class="small">Kayıt notu</b><p class="small" style="margin:4px 0 0;overflow-wrap:anywhere">${esc(u.note)}</p></div>` : ''}</div>`, foot: `<button class="btn" data-action="close-modal">Kapat</button>${u.siteAdmin ? '' : `<button class="btn btn-primary" data-action="adm-profile">${icon('edit', 'ico-sm')}Profili düzenle</button>`}` });
+      ${u.note ? `<div><b class="small">Kayıt notu</b><p class="small" style="margin:4px 0 0;overflow-wrap:anywhere">${esc(u.note)}</p></div>` : ''}</div>`, foot: `<button class="btn" data-action="close-modal">Kapat</button>${K.siteOwner() && !u.siteOwner && u.eduKind !== 'sponsor' && (u.siteAdmin || u.emailVerified) ? `<button class="btn${u.siteAdmin ? ' btn-danger' : ''}" data-action="adm-set">${icon('shield', 'ico-sm')}${u.siteAdmin ? 'Yöneticiliği al' : 'Yönetici yap'}</button>` : ''}${u.siteAdmin ? '' : `<button class="btn btn-primary" data-action="adm-profile">${icon('edit', 'ico-sm')}Profili düzenle</button>`}` });
+  };
+  // Yönetici etiketi: yalnızca asıl yönetici verir ve alır
+  A['adm-set'] = () => {
+    const u = UI.adm.member; if (!u) return;
+    const on = !u.siteAdmin;
+    confirmModal({ title: on ? 'Yönetici yap' : 'Yöneticiliği al', text: on ? `<b>${esc(u.name)}</b> (${esc(u.email)}) yönetici panelinin tamamını görür; paylaşımları düzenleyip silebilir, üye silebilir. Başkasına yetki veremez, özel sohbetleri göremez. İstediğin zaman geri alabilirsin.` : `<b>${esc(u.name)}</b> artık yönetici panelini açamaz. Hesabı silinmez.`, ok: on ? 'Yönetici yap' : 'Yetkiyi al', danger: !on, onOk: async () => {
+      const res = await window.Sync.admin('set', { user: u.id, on });
+      if (!res.ok) return toast(res.error, 'info');
+      UI.adm.users = null; UI.adm.error = ''; window.Sync.load(true); render({ keepScroll: true }); toast(on ? 'Yönetici yetkisi verildi' : 'Yönetici yetkisi alındı');
+    } });
   };
   A['adm-user-del'] = (el) => {
     const u = ((UI.adm.users || {}).users || []).find((x) => x.id === +el.dataset.id); if (!u) return;

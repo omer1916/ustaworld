@@ -1,5 +1,5 @@
 ﻿// Ustaworld · site yöneticisi paneli (#/yonetici): genel durum, üye listesi, üye bilgisi ve silme, topluluk ve sponsor istatistikleri, danışman atama
-// Her işlem oturumdaki hesabın e-postasını web.config "SiteAdmins" listesiyle yeniden karşılaştırır (Teams.IsAdminUser).
+// Her işlemde yetki yeniden denetlenir (Teams.IsAdminUser): web.config "SiteAdmins" e-postaları ve panelden yetki verilenler (dbo.SiteAdmins).
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -66,6 +66,7 @@ public static class Admin
         if (!int.TryParse(Api.Str(d, "page"), out page) || page < 0 || page > 10000) page = 0;
         string like = "%" + q.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
         List<object> list = new List<object>();
+        HashSet<int> granted = Teams.GrantedAdmins(conn);
         int total;
         using (SqlCommand cmd = new SqlCommand(
             "SELECT COUNT(*) FROM dbo.Users u WHERE " + Match + "; " +
@@ -85,7 +86,8 @@ public static class Admin
                     u["id"] = rd.GetInt32(0); u["username"] = rd.GetString(1); u["name"] = rd.GetString(2); u["email"] = rd.GetString(3);
                     u["dept"] = rd.GetString(4); u["studentNo"] = rd.GetString(5); u["kind"] = rd.GetString(6); u["verified"] = rd.GetBoolean(7);
                     u["created"] = Api.Ms(rd.GetDateTime(8)); u["last"] = rd.IsDBNull(9) ? 0 : Api.Ms(rd.GetDateTime(9));
-                    u["admin"] = rd.GetBoolean(7) && Teams.IsSiteAdmin(rd.GetString(3));
+                    u["owner"] = rd.GetBoolean(7) && Teams.IsSiteAdmin(rd.GetString(3));
+                    u["admin"] = (bool)u["owner"] || granted.Contains(rd.GetInt32(0));
                     list.Add(u);
                 }
             }
@@ -149,12 +151,41 @@ public static class Admin
     {
         int me = Require(ctx, conn);
         Accounts.User u = Member(conn, d);
-        if (u.Id != me && u.EmailVerified && Teams.IsSiteAdmin(u.Email)) throw new ApiException(403, Api.Err("Başka bir site yöneticisinin profili buradan değiştirilemez."));
+        if (u.Id != me && Accounts.IsAdmin(u)) throw new ApiException(403, Api.Err("Başka bir site yöneticisinin profili buradan değiştirilemez."));
         People.Moderate(conn, u.Id, Api.Clean(Api.Str(d, "bio"), 160), Api.Bool(d, "noPhoto"), Api.Bool(d, "noCover"));
         Items.Log(conn, me, "", "@" + u.Username + " profili site yöneticisi tarafından düzenlendi");
         People.Notice(conn, u.Id, "community", "Site yönetimi profilini düzenledi.", "#/profil", me, "");
         Dictionary<string, object> r = new Dictionary<string, object>();
         r["ok"] = true;
+        return r;
+    }
+
+    // Yönetici yetkisi verir ya da alır. Yalnızca web.config'teki asıl yönetici yapabilir; asıl yöneticinin yetkisi buradan alınamaz.
+    public static object AdminSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Require(ctx, conn);
+        if (!Teams.IsOwner(conn, me)) throw new ApiException(403, Api.Err("Yönetici yetkisini yalnızca asıl site yöneticisi verebilir."));
+        Accounts.User u = Member(conn, d);
+        bool on = Api.Bool(d, "on");
+        if (Accounts.IsOwner(u)) throw new ApiException(400, Api.Err("Asıl site yöneticisinin yetkisi buradan değiştirilemez."));
+        if (on && !u.EmailVerified) throw new ApiException(400, Api.Err("Önce üyenin e-postasını doğrulaması gerekiyor."));
+        if (on && u.EduKind == "sponsor") throw new ApiException(400, Api.Err("Sponsor hesabı yönetici yapılamaz."));
+        int n;
+        using (SqlCommand cmd = new SqlCommand(on
+            ? "INSERT INTO dbo.SiteAdmins (UserId, ById) SELECT @u, @me WHERE NOT EXISTS (SELECT 1 FROM dbo.SiteAdmins WITH (UPDLOCK, HOLDLOCK) WHERE UserId = @u)"
+            : "DELETE FROM dbo.SiteAdmins WHERE UserId = @u", conn))
+        {
+            cmd.Parameters.AddWithValue("@u", u.Id);
+            if (on) cmd.Parameters.AddWithValue("@me", me);
+            n = cmd.ExecuteNonQuery();
+        }
+        if (n > 0)
+        {
+            Items.Log(conn, me, "", "@" + u.Username + (on ? " hesabına site yöneticisi yetkisi verildi" : " hesabının site yöneticisi yetkisi alındı"));
+            People.Notice(conn, u.Id, "community", on ? "Sana site yöneticisi yetkisi verildi. Sayfayı yenileyip Yönetici paneline geçebilirsin." : "Site yöneticisi yetkin kaldırıldı.", on ? "#/yonetici" : "#/profil", me, "");
+        }
+        Dictionary<string, object> r = new Dictionary<string, object>();
+        r["ok"] = true; r["admin"] = on;
         return r;
     }
 
@@ -164,7 +195,7 @@ public static class Admin
         int me = Require(ctx, conn);
         Accounts.User u = Member(conn, d);
         if (u.Id == me) throw new ApiException(400, Api.Err("Kendi hesabını buradan silemezsin; Ayarlar'dan silebilirsin."));
-        if (u.EmailVerified && Teams.IsSiteAdmin(u.Email)) throw new ApiException(403, Api.Err("Site yöneticisinin hesabı buradan silinemez."));
+        if (Accounts.IsAdmin(u)) throw new ApiException(403, Api.Err("Site yöneticisinin hesabı buradan silinemez."));
         Accounts.Wipe(conn, u.Id);
         Items.Log(conn, me, "", "@" + u.Username + " hesabı site yöneticisi tarafından silindi");
         Dictionary<string, object> r = new Dictionary<string, object>();

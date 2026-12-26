@@ -2,6 +2,7 @@
 // Yetki her istekte sunucuda yeniden hesaplanır; tarayıcının söylediği rol dikkate alınmaz.
 //   advisor   : yönetici panelinden atanan ya da web.config "Advisors" ayarındaki @uludag.edu.tr personeli; lideri öğrenci numarasıyla atar
 //   (site yöneticisi) : web.config "SiteAdmins" ayarındaki, kodla doğrulanmış e-postalar; bütün topluluklarda advisor yetkisi
+//   (atanan yönetici) : site yöneticisinin panelden yetki verdiği hesaplar (dbo.SiteAdmins); aynı yetkiler, ama kimseye yetki veremez
 //   leader    : üyelik başvurularını onaylar, moderatör atar, etkinlik kayıtlarını onaylar
 //   moderator : etkinlik kayıtlarını görür ve onaylar, bekleyen başvuruları görür
 using System;
@@ -49,7 +50,8 @@ public static class Teams
         return false;
     }
 
-    public static bool IsAdminUser(SqlConnection conn, int me)
+    // web.config'teki asıl yönetici: yönetici yetkisini yalnızca o verip alabilir
+    public static bool IsOwner(SqlConnection conn, int me)
     {
         using (SqlCommand cmd = new SqlCommand("SELECT Email FROM dbo.Users WHERE Id = @me AND EmailVerified = 1", conn))
         {
@@ -58,20 +60,49 @@ public static class Teams
         }
     }
 
+    public static bool IsAdminUser(SqlConnection conn, int me)
+    {
+        return IsOwner(conn, me) || GrantedAdmins(conn).Contains(me);
+    }
+
+    // Panelden yetki verilen, e-postası doğrulanmış hesaplar
+    public static HashSet<int> GrantedAdmins(SqlConnection conn)
+    {
+        HashSet<int> ids = new HashSet<int>();
+        using (SqlCommand cmd = new SqlCommand("SELECT s.UserId FROM dbo.SiteAdmins s JOIN dbo.Users u ON u.Id = s.UserId WHERE u.EmailVerified = 1", conn))
+        using (SqlDataReader rd = cmd.ExecuteReader()) while (rd.Read()) ids.Add(rd.GetInt32(0));
+        return ids;
+    }
+
+    // Asıl ve atanan bütün site yöneticileri
+    public static HashSet<int> AdminIds(SqlConnection conn)
+    {
+        HashSet<int> ids = GrantedAdmins(conn);
+        foreach (string part in (ConfigurationManager.AppSettings["SiteAdmins"] ?? "").Split(';'))
+        {
+            if (part.Trim().Length == 0) continue;
+            using (SqlCommand cmd = new SqlCommand("SELECT Id FROM dbo.Users WHERE Email = @e AND EmailVerified = 1", conn))
+            {
+                cmd.Parameters.Add("@e", SqlDbType.NVarChar, 254).Value = part.Trim();
+                object v = cmd.ExecuteScalar();
+                if (v != null) ids.Add((int)v);
+            }
+        }
+        return ids;
+    }
+
     public static List<string> AdvisesOf(SqlConnection conn, int me)
     {
         List<string> list = new List<string>();
+        if (IsAdminUser(conn, me)) { list.AddRange(Social.Communities.Keys); return list; }
         string cfg = ConfigurationManager.AppSettings["Advisors"] ?? "";
         string username = null;
-        using (SqlCommand cmd = new SqlCommand("SELECT Username, Email, EmailVerified, EduKind FROM dbo.Users WHERE Id = @me", conn))
+        using (SqlCommand cmd = new SqlCommand("SELECT Username, EduKind FROM dbo.Users WHERE Id = @me", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
             using (SqlDataReader rd = cmd.ExecuteReader())
                 if (rd.Read())
-                {
-                    if (rd.GetBoolean(2) && IsSiteAdmin(rd.GetString(1))) { list.AddRange(Social.Communities.Keys); return list; }
-                    if (rd.GetString(3) == "personel") username = rd.GetString(0);
-                }
+                    if (rd.GetString(1) == "personel") username = rd.GetString(0);
         }
         if (string.IsNullOrEmpty(username)) return list;
         // Yönetici panelinden atananlar

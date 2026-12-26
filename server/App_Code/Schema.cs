@@ -150,6 +150,14 @@ BEGIN
   );
   CREATE INDEX IX_CommunityRoles_Community ON dbo.CommunityRoles (Community, Role);
 END;
+IF OBJECT_ID(N'dbo.SiteAdmins', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.SiteAdmins (
+    UserId    INT       NOT NULL CONSTRAINT PK_SiteAdmins PRIMARY KEY CONSTRAINT FK_SiteAdmins_Users REFERENCES dbo.Users (Id) ON DELETE CASCADE,
+    ById      INT       NOT NULL,
+    CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_SiteAdmins_CreatedAt DEFAULT SYSUTCDATETIME()
+  );
+END;
 IF OBJECT_ID(N'dbo.EmailCodes', N'U') IS NULL
 BEGIN
   CREATE TABLE dbo.EmailCodes (
