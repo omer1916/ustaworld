@@ -137,6 +137,10 @@
     // Danışman akademisyen: hesabın akademisyen kaydına sunucudaki danışmanlıklar yazılır
     const a = (state.academics || []).find((x) => x.demo);
     if (a && K.mode === 'account') a.communities = (d.advises || []).slice();
+    state.may = d.may || {};
+    state.eventMay = d.eventMay || {};
+    state.eventStaff = {};
+    Object.keys(d.eventStaff || {}).forEach((ev) => { state.eventStaff[ev] = d.eventStaff[ev].map((p) => ({ user: personKey(p), role: p.role })); });
     const m = d.manage || { requests: [], regs: {} };
     state.memberRequests = (m.requests || []).map((q) => ({ srv: true, uid: q.user.id, user: personKey(q.user), community: q.community, ts: q.ts, dept: q.user.dept, studentNo: q.user.studentNo, grad: !!q.user.grad, gradYear: q.user.gradYear || '' }));
     Object.keys(m.regs || {}).forEach((ev) => {
@@ -161,7 +165,7 @@
     state.pages = {}; state.myPage = '';
     all('page').forEach((x) => {
       const f = x.data, id = iid(x.id), owner = userKey(x.owner);
-      state.pages[id] = { id, srv: true, name: f.name, category: f.category || 'Sponsor', verified: true, followers: count(x, 'follow'), following: mine(x, 'follow'), hue: x.id % 6, scene: 'city', desc: f.desc || '', city: f.city || '', photo: photoOf(f.photo), cover: photoOf(f.cover), owner, closed: x.status !== 'active' };
+      state.pages[id] = { id, srv: true, name: f.name, category: f.category || 'Sponsor', verified: true, followers: count(x, 'follow'), following: mine(x, 'follow'), hue: x.id % 6, scene: 'city', desc: f.desc || '', city: f.city || '', photo: photoOf(f.photo), cover: photoOf(f.cover), owner, closed: x.status !== 'active', canEdit: !!f.canEdit, editors: (f.editors || []).map(userKey), commEdit: !!f.commEdit };
       if (x.owner === myId) state.myPage = id;
     });
     // Kapatılmış ya da silinmiş sponsorun eski desteği / ilanı görünmeye devam edebilir
@@ -236,6 +240,7 @@
     state.privacy.visibility = VIS[p.vis] || 'Yetkililer';
     if (x.notif) Object.assign(state.notifSettings, x.notif);
     if (x.theme) state.theme = x.theme === 'dark' ? 'dark' : 'light';
+    state.interests = Array.isArray(x.interests) ? x.interests.slice() : null;      // null: henüz sorulmadı
     state.srvSaved = (x.saved || []).slice();
     state.hiddenPosts = (x.hidden || []).slice();
     state.drafts = (x.drafts || []).map((r) => ({ type: 'post', community: r.target || null, ...r }));

@@ -25,12 +25,12 @@ public static class Accounts
     private static readonly Regex RxPhone = new Regex(@"^\+?[0-9 ()-]{10,20}$");
 
     private const string Cols = "Id, Username, Email, Name, City, Dept, Phone, Role, EduKind, StudentNo, Grad, GradYear, Club, Note, PasswordHash, EmailVerified, FailedCount, LockCount, LockUntil, CreatedAt, LastLoginAt, PrevLoginAt, PwChangedAt, " +
-        "CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.SiteAdmins sa WHERE sa.UserId = dbo.Users.Id) THEN 1 ELSE 0 END AS BIT) AS Granted";
+        "(SELECT sa.Tag + ':' + sa.Perms FROM dbo.SiteAdmins sa WHERE sa.UserId = dbo.Users.Id) AS Perms";
 
     public class User
     {
-        public int Id; public string Username, Email, Name, City, Dept, Phone, Role, EduKind, StudentNo, GradYear, Club, Note, PasswordHash;
-        public bool Grad, EmailVerified, Granted; public int FailedCount, LockCount;
+        public int Id; public string Username, Email, Name, City, Dept, Phone, Role, EduKind, StudentNo, GradYear, Club, Note, PasswordHash, Perms;
+        public string Tag = ""; public bool Grad, EmailVerified, Granted; public int FailedCount, LockCount;
         public DateTime? LockUntil, CreatedAt, LastLoginAt, PrevLoginAt, PwChangedAt;
     }
 
@@ -73,7 +73,8 @@ public static class Accounts
         u.LastLoginAt = r.IsDBNull(20) ? (DateTime?)null : r.GetDateTime(20);
         u.PrevLoginAt = r.IsDBNull(21) ? (DateTime?)null : r.GetDateTime(21);
         u.PwChangedAt = r.IsDBNull(22) ? (DateTime?)null : r.GetDateTime(22);
-        u.Granted = r.GetBoolean(23);
+        u.Granted = !r.IsDBNull(23); u.Perms = "";
+        if (u.Granted) { string s = r.GetString(23); int i = s.IndexOf(':'); u.Tag = s.Substring(0, i); u.Perms = s.Substring(i + 1); }
         return u;
     }
 
@@ -95,16 +96,18 @@ public static class Accounts
         }
     }
 
-    // Site yöneticisi web.config'ten, admin etiketi (yalnızca izler) panelden gelir; ikisi de e-posta doğrulanmışsa geçerlidir
+    // Site yöneticisi web.config'ten, admin etiketi (izler, ayrıca verilen yetkileri kullanır) panelden gelir; ikisi de e-posta doğrulanmışsa geçerlidir
     public static bool IsAdmin(User u) { return u.EmailVerified && Teams.IsSiteAdmin(u.Email); }
     public static bool IsTagged(User u) { return u.EmailVerified && u.Granted && !IsAdmin(u); }
+    // Tagından ve ayrıca verilenlerden gelen bütün yetkileri
+    public static List<string> PermsOf(User u) { return IsTagged(u) ? Access.Effective(u.Tag, u.Perms) : new List<string>(); }
 
     // Tarayıcıya gönderilen hesap bilgisi: şifre özeti ve kilit sayaçları hiçbir zaman gönderilmez
     public static Dictionary<string, object> Public(User u)
     {
         Dictionary<string, object> d = new Dictionary<string, object>();
         d["name"] = u.Name; d["username"] = u.Username; d["email"] = u.Email; d["city"] = u.City; d["dept"] = u.Dept;
-        d["phone"] = u.Phone; d["role"] = u.Role; d["eduKind"] = u.EduKind; d["siteAdmin"] = IsAdmin(u); d["adminTag"] = IsTagged(u); d["studentNo"] = u.StudentNo;
+        d["phone"] = u.Phone; d["role"] = u.Role; d["eduKind"] = u.EduKind; d["siteAdmin"] = IsAdmin(u); d["perms"] = PermsOf(u); d["adminTag"] = PermsOf(u).Contains("look"); d["tag"] = IsTagged(u) && Access.TagOf(u.Tag) != null ? Access.TagOf(u.Tag).Name : ""; d["studentNo"] = u.StudentNo;
         d["grad"] = u.Grad; d["gradYear"] = u.GradYear; d["club"] = u.Club; d["note"] = u.Note;
         d["emailVerified"] = u.EmailVerified; d["seeded"] = false;
         d["created"] = Api.Ms(u.CreatedAt); d["lastLogin"] = Api.Ms(u.LastLoginAt); d["prevLogin"] = Api.Ms(u.PrevLoginAt);

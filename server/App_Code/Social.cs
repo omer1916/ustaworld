@@ -233,13 +233,13 @@ public static class Social
         bool announce = Api.Str(d, "kind") == "announcement";
         if (announce && community == AllCommunities)
         {
-            if (!Teams.IsAdminUser(conn, me)) throw new ApiException(403, Api.Err("Tüm topluluklara yalnızca site yöneticisi duyuru yapabilir."));
+            if (!Teams.Can(conn, me, "announce")) throw new ApiException(403, Api.Err("Tüm topluluklara yalnızca site yöneticisi duyuru yapabilir."));
             vis = "Herkese açık";
         }
         else if (announce)
         {
             if (!Communities.ContainsKey(community)) throw new ApiException(400, Api.Err("Topluluk bulunamadı."));
-            if (!Teams.RolesOf(conn, me).ContainsKey(community)) throw new ApiException(403, Api.Err("Yalnızca yetkilisi olduğun toplulukta duyuru yapabilirsin."));
+            if (!Access.May(Teams.RolesOf(conn, me), community, "announce")) throw new ApiException(403, Api.Err("Yalnızca yetkilisi olduğun toplulukta duyuru yapabilirsin."));
         }
         else if (community.Length > 0)
         {
@@ -315,7 +315,8 @@ public static class Social
         int id = PostId(d);
         // Düzenlemede fotoğraf yalnızca çıkarılabilir; yeni fotoğraf yeni gönderiyle paylaşılır
         int owner; string where;
-        List<string> current = new List<string>(SplitMedia(MediaOf(conn, me, id, out owner, out where)));
+        bool page = EditsPage(conn, me, id);
+        List<string> current = new List<string>(SplitMedia(MediaOf(conn, me, id, page, out owner, out where)));
         List<string> media = MediaKeys(d);
         foreach (string k in media) if (!current.Contains(k)) throw new ApiException(400, Api.Err("Düzenlerken yeni fotoğraf eklenemez; yeni gönderi paylaş."));
         string text, vis, location, feeling;
@@ -335,28 +336,47 @@ public static class Social
         }
         foreach (string k in current) if (!media.Contains(k)) Uploads.Remove(conn, k);
         Uploads.Sweep();
-        if (owner != me)
+        if (owner != me && page)
         {
-            Items.Log(conn, me, where, People.NameOf(conn, owner) + " kişisinin gönderisi site yöneticisi tarafından düzenlendi");
+            Items.Log(conn, me, "", People.NameOf(conn, owner) + " sayfasının paylaşımı görevlendirdiği kişi tarafından düzenlendi");
+            People.Notice(conn, owner, "sponsor", "sayfanın bir paylaşımını düzenledi.", "#/akis", me, "");
+        }
+        else if (owner != me)
+        {
+            Items.Log(conn, me, where, People.NameOf(conn, owner) + " kişisinin gönderisi site yönetimi tarafından düzenlendi");
             People.Notice(conn, owner, "community", "Site yönetimi bir gönderini düzenledi.", "#/akis", 0, "");
             if (!CanSee(conn, me, id)) return Ok();
         }
         return OnePost(conn, me, id);
     }
 
+    // Sponsorun sayfa paylaşımı ve sponsor bu kişiye düzenleme izni vermiş
+    private static bool EditsPage(SqlConnection conn, int me, int id)
+    {
+        int owner;
+        using (SqlCommand cmd = new SqlCommand("SELECT UserId FROM dbo.Posts WHERE Id = @id AND Kind = 'page' AND UserId <> @me", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id); cmd.Parameters.AddWithValue("@me", me);
+            object v = cmd.ExecuteScalar();
+            if (v == null) return false;
+            owner = (int)v;
+        }
+        return Items.PageEditor(conn, me, owner);
+    }
+
     public static object DeletePost(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
         int me = Api.RequireUser(ctx, conn);
         int id = PostId(d);
-        RemovePost(conn, me, id);
+        RemovePost(conn, me, id, false);
         return Ok();
     }
 
-    // Gönderiyi fotoğraflarıyla siler: yazarı ya da site yöneticisi
-    public static void RemovePost(SqlConnection conn, int me, int id)
+    // Gönderiyi fotoğraflarıyla siler: yazarı ya da içerik yetkilisi. any: şikâyet kararı, yetkisi çağıran yerde denetlenmiştir
+    public static void RemovePost(SqlConnection conn, int me, int id, bool any)
     {
         int owner; string where;
-        string[] media = SplitMedia(MediaOf(conn, me, id, out owner, out where));
+        string[] media = SplitMedia(MediaOf(conn, me, id, any, out owner, out where));
         using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Posts WHERE Id = @id AND UserId = @o", conn))
         {
             cmd.Parameters.AddWithValue("@id", id);
@@ -366,14 +386,14 @@ public static class Social
         foreach (string k in media) Uploads.Remove(conn, k);
         Uploads.Sweep();
         if (owner == me) return;
-        Items.Log(conn, me, where, People.NameOf(conn, owner) + " kişisinin gönderisi site yöneticisi tarafından silindi");
+        Items.Log(conn, me, where, People.NameOf(conn, owner) + " kişisinin gönderisi site yönetimi tarafından silindi");
         People.Notice(conn, owner, "community", "Site yönetimi bir gönderini kaldırdı.", "#/sss", 0, "");
     }
 
-    // Kendi gönderisinin fotoğraf listesi; başkasınınkine yalnızca site yöneticisi dokunabilir, diğerlerine 403
-    private static string MediaOf(SqlConnection conn, int me, int id, out int owner, out string community)
+    // Kendi gönderisinin fotoğraf listesi; başkasınınkine site yöneticisi, bir de görebildiği gönderilerde içerik yetkilisi dokunabilir; diğerlerine 403
+    private static string MediaOf(SqlConnection conn, int me, int id, bool any, out int owner, out string community)
     {
-        bool admin = Teams.IsAdminUser(conn, me);
+        bool admin = any || Teams.IsAdminUser(conn, me) || (Teams.Can(conn, me, "content") && CanSee(conn, me, id));
         using (SqlCommand cmd = new SqlCommand("SELECT Media, UserId, Community FROM dbo.Posts WHERE Id = @id AND (UserId = @me OR @admin = 1)", conn))
         {
             cmd.Parameters.AddWithValue("@id", id);

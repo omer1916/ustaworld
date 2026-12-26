@@ -24,6 +24,7 @@ public class AuthHandler : IHttpHandler
             object result;
             using (SqlConnection conn = Db.Open())
             {
+                Access.Load(conn);
                 if (op == "me")
                 {
                     int id = Api.RequireUser(ctx, conn);

@@ -3,7 +3,7 @@
   'use strict';
   const K = window.Core;
   const { state, save, $, $$, esc, setHTML, replaceHTML, appendHTML, lower, num, uid, icon, avatar, media, timeAgo, entity, U, C, P, E, N, me } = K;
-  const { V, UI, postCard, rail } = window.Views;
+  const { V, UI, postCard, rail, cap } = window.Views;
 
   const els = { shell: $('#shell'), main: $('#main'), rail: $('#rail'), sidebar: $('#sidebar'), modal: $('#modal'), story: $('#story'), toasts: $('#toasts') };
   let lastRoute = '';
@@ -28,6 +28,10 @@
     t.className = 'toast';
     setHTML(t, icon(kind === 'ok' ? 'check' : 'info') + `<span>${esc(msg)}</span>`);
     els.toasts.appendChild(t);
+    // Açık pencere (dialog) her şeyin üstündedir; mesaj da üst katmana alınır ki arkasında kalmasın
+    const d = [els.story, els.modal].find((x) => x && x.open);
+    if (els.toasts.showPopover) { const on = els.toasts.matches(':popover-open'); if (on && d) els.toasts.hidePopover(); if (!on || d) els.toasts.showPopover(); }
+    else { (d || document.body).appendChild(els.toasts); }
     setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, 2800);
   }
   async function copy(text) {
@@ -90,7 +94,7 @@
     if (K.isBrand()) acc.push(['sayfa:kuzey', '#/sayfa/' + K.BRAND_PAGE, 'chart', 'Sayfam & istatistik']);
     const boss = K.siteAdmin() && K.isAcademic();
     if (boss) acc.push(['yonetici', '#/yonetici', 'shield', 'Yönetici paneli', pending + V.pendingAll()]);
-    if (K.siteViewer()) acc.push(['yonetici', '#/yonetici', 'shield', 'Yönetici paneli (izleme)']);
+    if (K.siteViewer()) acc.push(['yonetici', '#/yonetici', 'shield', 'Yönetici paneli']);
     if (K.isManager() && !K.siteAdmin()) acc.push(['yonetim', '#/yonetim', 'shield', K.manageLabel(), pending]);
     if (!boss && K.isAcademic()) acc.push(['akademisyen', '#/akademisyen', 'school', 'Akademisyen paneli']);
     if (K.isSite()) acc.push(['admin-out', '#/admin', 'lock', 'Yönetici oturumu']);
@@ -227,10 +231,13 @@
   let cs = null;
   const ALLOWED = { uye: ['post'], moderator: ['post', 'event', 'announcement'], yonetici: ['post', 'event', 'announcement', 'sponsor'], marka: ['post'], akademisyen: ['post', 'event', 'announcement', 'sponsor'] };
   // Yönettiği topluluk yoksa (ör. danışmanlık atanmamış akademisyen) yalnızca gönderi
-  const allowedTypes = () => (K.isManager() ? ALLOWED[state.role] : null) || ['post'];
+  const TYPE_PERM = { event: 'event', announcement: 'announce', sponsor: 'need' };
+  const toAll = () => K.can('announce') && (!K.siteAdmin() || K.isManager());   // tüm topluluklara duyuru
+  const allowedTypes = () => (ALLOWED[state.role] || ['post']).filter((t) => t === 'post' || K.commsFor(TYPE_PERM[t]).length).concat(toAll() && !K.commsFor('announce').length ? ['announcement'] : []);
   const TYPE_LABEL = { post: 'Gönderi', event: 'Etkinlik', announcement: 'Duyuru', sponsor: 'Sponsor ihtiyacı' };
-  const ALL = '*';   // duyuru hedefi: tüm topluluklar (yalnızca site yöneticisi)
-  const canTarget = (type, id) => K.MANAGED.includes(id) || (id === ALL && type === 'announcement' && K.siteAdmin());
+  const ALL = '*';   // duyuru hedefi: tüm topluluklar
+  const canTarget = (type, id) => K.roleCan(id, TYPE_PERM[type]) || (id === ALL && type === 'announcement' && toAll());
+  const firstTarget = (type) => K.commsFor(TYPE_PERM[type])[0] || (canTarget(type, ALL) ? ALL : '');
   const annVis = (id) => (id === ALL ? 'Herkese açık' : 'Topluluk üyeleri');
   const FEELINGS = ['😊 mutlu', '🤩 heyecanlı', '🙏 minnettar', '🏕️ kampta', '🎵 müzik dinliyor', '🚴 pedal çeviriyor', '☕ kahve molasında'];
 
@@ -238,11 +245,11 @@
     const allowed = allowedTypes();
     const editing = o.editId && state.posts.find((p) => p.id === o.editId);
     if (editing) {
-      cs = { editId: editing.id, type: editing.type, text: editing.text, media: editing.media.slice(), location: editing.location || '', feeling: editing.feeling || '', visibility: editing.visibility, target: editing.all ? ALL : editing.community || '', showLoc: !!editing.location, showFeel: !!editing.feeling, ev: {}, need: {} };
+      cs = { editId: editing.id, page: editing.author.kind === 'page' ? editing.author.id : '', type: editing.type, text: editing.text, media: editing.media.slice(), location: editing.location || '', feeling: editing.feeling || '', visibility: editing.visibility, target: editing.all ? ALL : editing.community || '', showLoc: !!editing.location, showFeel: !!editing.feeling, ev: {}, need: {} };
     } else {
       const type = allowed.includes(o.type) ? o.type : 'post';
       let target = o.community || '';
-      if (type !== 'post' && !canTarget(type, target)) target = K.MANAGED[0];
+      if (type !== 'post' && !canTarget(type, target)) target = firstTarget(type);
       if (type === 'post' && target && !K.canPostIn(C(target))) target = '';
       cs = { type, text: '', media: [], location: '', feeling: '', visibility: type === 'announcement' ? annVis(target) : 'Herkese açık', target, showLoc: false, showFeel: !!o.feeling, ev: { title: '', date: '', time: '19:00', location: '', link: '', social: '', capacity: '', audience: 'herkes', partners: [], cover: '', formMode: 'none', formLink: '', form: { fields: ['phone'], questions: [] } }, need: { title: '', category: 'Ürün', goal: 10, deadline: '' } };
     }
@@ -250,22 +257,32 @@
     if (o.pick) setTimeout(() => $('#compose-file')?.click(), 50);
   }
   function composerIdentity() {
+    if (cs.page && P(cs.page)) return { ...P(cs.page), kind: 'page' };
     if (K.isBrand()) return { ...P(K.BRAND_PAGE), kind: 'page' };
     if (cs.type === 'announcement' && window.Sync.active()) return { ...me(), kind: 'user' };   // sunucudaki duyuru yazanın adıyla görünür
     if (cs.type !== 'post' && cs.target) return { ...C(cs.target), kind: 'community' };
     return { ...me(), kind: 'user' };
+  }
+  // Önerilen hashtagler: ilgi alanları, gündemdekiler ve konular
+  function csTags() {
+    const has = K.hashtags(cs.text).map(K.fold), seen = new Set();
+    return [...K.interests(), ...K.trends(4).map((x) => x.tag), ...K.TOPICS.map((x) => x.tag)].filter((t) => !seen.has(K.fold(t)) && seen.add(K.fold(t))).slice(0, 14).map((t) => `<button type="button" class="chip chip-sm" data-action="cs-tag" data-value="${esc(t)}" aria-pressed="${has.includes(K.fold(t))}">#${esc(t)}</button>`).join('');
+  }
+  function csTextChanged() {
+    const n = cs.text.length, c = $('#cs-count'); if (c) { c.textContent = `${n} / 1000`; c.classList.toggle('warn', n > 950); }
+    const has = K.hashtags(cs.text).map(K.fold); $$('#cs-tags [data-value]').forEach((b) => b.setAttribute('aria-pressed', String(has.includes(K.fold(b.dataset.value)))));
   }
   function renderComposer() {
     const allowed = allowedTypes();
     const who = composerIdentity();
     const max = 1000;
     const targets = cs.type === 'post'
-      ? [['', K.isBrand() ? 'Sayfamda' : 'Profilimde'], ...Object.values(state.communities).filter((c) => K.canPostIn(c)).map((c) => [c.id, c.name])]
-      : [...(cs.target === ALL || canTarget(cs.type, ALL) ? [[ALL, 'Tüm topluluklar']] : []), ...K.MANAGED.map((id) => [id, C(id).name])];
+      ? [['', K.isBrand() ? 'Sayfamda' : cs.page ? 'Sponsor sayfasında' : 'Profilimde'], ...Object.values(state.communities).filter((c) => K.canPostIn(c)).map((c) => [c.id, c.name])]
+      : [...(cs.target === ALL || canTarget(cs.type, ALL) ? [[ALL, 'Tüm topluluklar']] : []), ...K.commsFor(TYPE_PERM[cs.type]).map((id) => [id, C(id).name])];
     if (cs.editId && cs.target && cs.target !== ALL && !targets.some(([v]) => v === cs.target)) targets.push([cs.target, C(cs.target).name]);   // yönetici başkasının gönderisini düzenlerken
     const srvMode = window.Sync.active();
     const evCover = cs.ev && cs.ev.coverFile instanceof Blob ? cs.ev.coverSrc : K.safePhoto(cs.ev && cs.ev.cover);
-    const otherComms = Object.values(state.communities).filter((c) => c.id !== cs.target && c.type !== 'Gizli' && (!srvMode || K.MANAGED.includes(c.id)));
+    const otherComms = Object.values(state.communities).filter((c) => c.id !== cs.target && c.type !== 'Gizli' && (!srvMode || K.roleCan(c.id, 'event')));
     const ph = { post: 'Aklından neler geçiyor?', event: 'Etkinliği kısaca anlat…', announcement: 'Duyurunu yaz…', sponsor: 'Topluluğun neye ihtiyaç duyuyor, neden?' }[cs.type];
     const body = `
       ${allowed.length > 1 && !cs.editId ? `<div class="seg" role="group" aria-label="Gönderi türü">${allowed.map((t) => `<button type="button" data-action="cs-type" data-value="${t}" aria-pressed="${cs.type === t}">${TYPE_LABEL[t]}</button>`).join('')}</div>` : ''}
@@ -298,6 +315,7 @@
       <div class="field"><label class="sr-only" for="cs-text">Gönderi metni</label>
         <textarea class="textarea compose-text" id="cs-text" data-cs="text" maxlength="${max}" placeholder="${ph}">${esc(cs.text)}</textarea>
         <div class="counter ${cs.text.length > max - 50 ? 'warn' : ''}" id="cs-count" aria-live="polite">${cs.text.length} / ${max}</div></div>
+      <div class="field"><span class="label">Hashtag ekle <span class="muted">(Keşfet’te doğru konuda görünsün)</span></span><div class="chips" id="cs-tags" role="group" aria-label="Hashtag önerileri">${csTags()}</div></div>
       ${cs.media.length ? `<div class="attach-grid">${cs.media.map((m, i) => `<div class="attach">${m.src ? `<img src="${esc(m.src)}" alt="Önizleme ${i + 1}">` : media(m)}<button type="button" data-action="cs-remove-media" data-i="${i}" aria-label="Medyayı kaldır">${icon('x', 'ico-sm')}</button></div>`).join('')}</div>` : ''}
       ${cs.showLoc ? `<div class="field"><label for="cs-loc">Konum</label><input class="input" id="cs-loc" data-cs="location" value="${esc(cs.location)}" maxlength="80" placeholder="Örn. Uludağ, Bursa"></div>` : ''}
       ${cs.showFeel ? `<div class="field"><span class="label">Duygu / aktivite</span><div class="feeling-list">${FEELINGS.map((f) => `<button type="button" class="chip" data-action="cs-feel" data-value="${esc(f)}" aria-pressed="${cs.feeling === f}">${f}</button>`).join('')}</div></div>` : ''}
@@ -417,6 +435,12 @@
       closeModal(); refresh(); return toast('Gönderi güncellendi');
     }
     if (!cs.editId && cs.type === 'post' && cs.target && !K.canPostIn(C(cs.target))) return toast('Bu toplulukta yalnızca yönetici ve moderatörler paylaşım yapabilir.', 'info');
+    // Hashtag bir kez sorulur, zorunlu değildir
+    if (!cs.tagAsked && !K.hashtags(text).length && (text || cs.type !== 'post')) {
+      cs.tagAsked = true;
+      const box = $('#cs-tags'); if (box) box.scrollIntoView({ block: 'nearest' });
+      return toast('Hashtag eklersen paylaşımın Keşfet’te öne çıkar. Eklemeden devam için tekrar Paylaş’a bas.', 'info');
+    }
     // Hesapla giriş yapılmışken gönderiler ve duyurular sunucuya kaydedilir
     if (cs.type === 'sponsor' && window.Sync.active()) {
       const nd = cs.need, c = cs, dl = dateTs(nd.deadline, '23:59');
@@ -600,18 +624,35 @@
     const key = what.startsWith('comm:') ? what.slice(5) : '';      // "topluluk|ay"
     const res = what === 'users' ? await window.Sync.admin('users', { q: a.q, page: a.page })
       : what === 'sponsors' ? await window.Sync.admin('sponsors')
+      : what.startsWith('stats:') ? await window.Sync.admin('stats', { days: what.slice(6) })
       : what === 'comms' ? await window.Sync.admin('communities')
       : key ? await window.Sync.admin('community', { community: key.split('|')[0], month: key.split('|')[1] })
       : await window.Sync.admin('overview');
     if (seq !== a.seq) return;
     a.busy = false;
     if (!res.ok) a.error = res.error || 'Bilgiler alınamadı.';
-    else if (what === 'users') a.users = res; else if (what === 'comms') a.comms = res; else if (what === 'sponsors') a.sponsors = res; else if (key) a.comm = { ...res, key }; else a.over = res;
+    else if (what.startsWith('stats:')) a.stats = res; else if (what === 'users') a.users = res; else if (what === 'comms') a.comms = res; else if (what === 'sponsors') a.sponsors = res; else if (key) a.comm = { ...res, key }; else a.over = res;
     if (parseHash().name === 'yonetici') render({ keepScroll: true });
   }
   UI.admLoad = admLoad;
-  A['adm-refresh'] = () => { UI.adm.users = UI.adm.over = UI.adm.comms = UI.adm.comm = UI.adm.sponsors = null; UI.adm.error = ''; render({ keepScroll: true }); };
+  A['adm-refresh'] = () => { UI.adm.users = UI.adm.over = UI.adm.comms = UI.adm.comm = UI.adm.sponsors = UI.adm.stats = null; UI.adm.error = ''; render({ keepScroll: true }); };
   A['adm-page'] = (el) => { UI.adm.page = Math.max(0, +el.dataset.page || 0); UI.adm.users = null; UI.adm.error = ''; render(); };
+  // Yüklenen dosyaların türlere göre dökümü: yalnızca sayı ve boyut
+  A['adm-files'] = async (el) => {
+    el.disabled = true;
+    const res = await window.Sync.admin('files');
+    el.disabled = false;
+    if (!res.ok) return toast(res.error, 'info');
+    const KIND = { post: ['Gönderi fotoğrafları', 'Akışta ve topluluk sayfalarında'], video: ['Gönderi videoları', 'Akışta'], profile: ['Profil ve kapak fotoğrafları', 'Üyelerin profillerinde'],
+      community: ['Topluluk logoları ve kapakları', 'Topluluk sayfalarında'], event: ['Etkinlik kapakları', 'Etkinlik sayfalarında'], page: ['Sponsor logoları ve kapakları', 'Sponsor sayfalarında'],
+      task: ['Yapılacaklar görselleri', 'Yönetici panelinde, Yapılacaklar sekmesinde'], doc: ['Belgeler (PDF)', 'Yükleyenin belgelerinde'], message: ['Mesajlardaki fotoğraf ve PDF’ler', 'Yalnızca o sohbettekiler görür'],
+      report: ['Şikâyet ekran görüntüleri', 'Şikâyetin içinde'], idle: ['Paylaşılmamış dosyalar', 'Hiçbir yerde görünmez; 2 saat sonra silinir'], other: ['Diğer', 'Bir sayfaya bağlı değil'] };
+    const size = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.ceil(b / 1024) + ' KB');
+    const rows = Object.keys(KIND).map((k) => ({ k, f: res.files.find((x) => x.kind === k) })).filter((x) => x.f).sort((a, b) => b.f.count - a.f.count);
+    const sum = (p) => res.files.reduce((t, x) => t + x[p], 0);
+    openModal({ title: 'Yüklenen dosyalar', body: `<div class="stack"><p class="small muted" style="margin:0">Toplam ${sum('count')} dosya, ${size(sum('bytes'))}. Silinenler sayılmaz.</p>
+      ${rows.length ? `<div class="list">${rows.map(({ k, f }) => `<div class="list-item"><span class="grow" style="min-width:0"><b>${KIND[k][0]}</b><span>${KIND[k][1]}</span></span><span class="small" style="text-align:right;white-space:nowrap"><b>${f.count}</b><span class="xs muted" style="display:block">${size(f.bytes)}</span></span></div>`).join('')}</div>` : '<p class="small muted">Henüz dosya yok.</p>'}</div>` });
+  };
   A['adm-user'] = async (el) => {
     el.disabled = true;
     const res = await window.Sync.admin('user', { user: +el.dataset.id });
@@ -622,24 +663,101 @@
     const name = (id) => (C(id) ? C(id).name : id);
     const ROLE = { advisor: 'danışman', leader: 'lider', moderator: 'moderatör' };
     const row = (k, v) => `<div><dt>${k}</dt><dd>${esc(v || '—')}</dd></div>`;
-    const kind = u.siteAdmin ? 'Site yöneticisi' : u.adminTag ? 'Admin (izleme)' : u.eduKind === 'personel' ? 'Personel' : u.eduKind === 'sponsor' ? 'Sponsor' : u.grad ? 'Mezun' : 'Öğrenci';
+    const kind = u.siteAdmin ? 'Site yöneticisi' : u.granted ? u.tag || 'Yetkili' : u.eduKind === 'personel' ? 'Personel' : u.eduKind === 'sponsor' ? 'Sponsor' : u.grad ? 'Mezun' : 'Öğrenci';
     UI.adm.member = u;
     openModal({ title: 'Üye bilgisi', body: `<div class="stack">
       <div><b style="font-size:18px">${esc(u.name)}</b> <span class="badge ${u.emailVerified ? 'green' : 'amber'}">${u.emailVerified ? 'Doğrulandı' : 'Doğrulanmadı'}</span><div class="small muted">@${esc(u.username)} · ${kind}</div></div>
       <dl class="kv">${row('E-posta', u.email)}${row('Telefon', u.phone)}${row('Öğrenci no', u.studentNo)}${row('Bölüm', u.dept)}${row('Şehir', u.city)}${u.grad ? row('Mezuniyet yılı', u.gradYear) : ''}${row('Kayıt tarihi', day(u.created))}${row('Son giriş', day(u.lastLogin))}
       ${row('Topluluklar', u.communities.map((c) => name(c.id) + (c.status === 'pending' ? ' (onay bekliyor)' : '')).join(', '))}${row('Görevler', Object.keys(u.roles).map((c) => `${name(c)} (${ROLE[u.roles[c]] || u.roles[c]})`).join(', '))}
-      ${row('Gönderi', String(n.posts))}${row('Katıldığı etkinlik', String(n.events))}${row('Yaptığı şikâyet', String(n.reports))}</dl>
-      ${u.note ? `<div><b class="small">Kayıt notu</b><p class="small" style="margin:4px 0 0;overflow-wrap:anywhere">${esc(u.note)}</p></div>` : ''}</div>`, foot: `<button class="btn" data-action="close-modal">Kapat</button>${K.siteAdmin() && !u.siteAdmin && u.eduKind !== 'sponsor' && u.emailVerified ? `<button class="btn${u.adminTag ? ' btn-danger' : ''}" data-action="adm-set">${icon('shield', 'ico-sm')}${u.adminTag ? 'Admin etiketini al' : 'Admin etiketi ver'}</button>` : ''}${u.siteAdmin || !K.siteAdmin() ? '' : `<button class="btn btn-primary" data-action="adm-profile">${icon('edit', 'ico-sm')}Profili düzenle</button>`}` });
+      ${u.granted ? row('Tag', u.tag || 'Yok') + row('Yetkiler', V.permText(u.perms)) : ''}${row('Gönderi', String(n.posts))}${row('Katıldığı etkinlik', String(n.events))}${row('Yaptığı şikâyet', String(n.reports))}</dl>
+      ${u.note ? `<div><b class="small">Kayıt notu</b><p class="small" style="margin:4px 0 0;overflow-wrap:anywhere">${esc(u.note)}</p></div>` : ''}</div>`, foot: `<button class="btn" data-action="close-modal">Kapat</button>${K.can('grant') && !u.siteAdmin && u.eduKind !== 'sponsor' && u.emailVerified ? `<button class="btn" data-action="adm-perms" data-id="${u.id}">${icon('shield', 'ico-sm')}Yetkiler</button>` : ''}${u.siteAdmin || !K.can('profile') ? '' : `<button class="btn btn-primary" data-action="adm-profile">${icon('edit', 'ico-sm')}Profili düzenle</button>`}` });
   };
-  // Admin etiketi: yönetici panelini yalnızca izler
-  A['adm-set'] = () => {
-    const u = UI.adm.member; if (!u) return;
-    const on = !u.adminTag;
-    confirmModal({ title: on ? 'Admin etiketi ver' : 'Admin etiketini al', text: on ? `<b>${esc(u.name)}</b> (${esc(u.email)}) yönetici panelini yalnızca izler: üye listesini, istatistikleri, şikâyetleri ve kayıtları görür, hiçbir şeyi değiştiremez ya da silemez. İstediğin zaman geri alabilirsin.` : `<b>${esc(u.name)}</b> artık yönetici panelini açamaz. Hesabı silinmez.`, ok: on ? 'Etiketi ver' : 'Etiketi al', danger: !on, onOk: async () => {
-      const res = await window.Sync.admin('set', { user: u.id, on });
-      if (!res.ok) return toast(res.error, 'info');
-      UI.adm.users = null; UI.adm.error = ''; window.Sync.load(true); render({ keepScroll: true }); toast(on ? 'Admin etiketi verildi' : 'Admin etiketi alındı');
-    } });
+  /* Yetkiler: kişiye tag ve ek yetki ("grant" yetkisi), topluluğa danışman / lider ("roles" yetkisi) */
+  let pm = null;   // açık yetki penceresi: { tags, extra, mine }
+  A['adm-perms'] = async (el) => {
+    el.disabled = true;
+    const [res, over] = await Promise.all([window.Sync.admin('user', { user: +el.dataset.id }), window.Sync.admin('overview')]);
+    el.disabled = false;
+    if (!res.ok || !over.ok) return toast(res.error || over.error, 'info');
+    UI.adm.over = over;
+    const u = res.user, roles = Object.keys(u.roles).filter((c) => C(c)), boss = K.siteAdmin();
+    if (u.siteAdmin) return toast('Site yöneticisi zaten bütün yetkilere sahip', 'info');
+    if (u.eduKind === 'sponsor') return toast('Sponsor hesabına yetki verilemez', 'info');
+    if (!u.emailVerified) return toast('Önce üyenin e-postasını doğrulaması gerekiyor', 'info');
+    // Tag verme yetkisi olan, yalnızca kendi yetkilerini aşmayanları verebilir (sunucu da denetler)
+    const mine = (k) => boss || (k !== 'grant' && K.can(k));
+    if (u.username === window.Auth.account().username || !(u.perms || []).every(mine)) return toast('Bu kişinin yetkilerini yalnızca site yöneticisi değiştirebilir', 'info');
+    const tags = over.access.live.tags.filter((t) => t.perms.every(mine));
+    pm = { tags, extra: new Set(u.extra || []), mine };
+    const now = !u.granted ? 'off' : u.tagId || 'none';
+    openModal({ title: 'Tag ve yetkiler', form: 'adm-perms', formAttrs: `data-id="${u.id}"`, body: `<div><b style="font-size:18px">${esc(u.name)}</b><div class="small muted" style="overflow-wrap:anywhere">@${esc(u.username)} · ${esc(u.email)}</div></div>
+      <div class="field"><label for="ap-tag">Tag</label><select class="select" id="ap-tag" name="tag" data-change="adm-tag">${[['off', 'Yetkisi yok'], ...tags.map((t) => [t.id, t.name]), ['none', 'Tagsız · paneli izler + aşağıdakiler']].map(([v, l]) => `<option value="${esc(v)}" ${v === now ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${over.access.live.tags.length ? '' : '<span class="xs muted">Taglar, yetki formu onaylanınca burada çıkar.</span>'}</div>
+      <div><b class="small">Yetkileri</b><p class="xs muted" style="margin:2px 0 0">Tagdan gelenler kilitlidir; bu kişiye özel ek yetki açabilirsin.</p><div id="ap-list">${permRows(now)}</div></div>
+      ${roles.length ? `<p class="small muted">Topluluk görevleri: ${roles.map((c) => `${esc(C(c).name)} (${{ advisor: 'danışman', leader: 'lider', moderator: 'moderatör' }[u.roles[c]]})`).join(', ')}</p>` : ''}`,
+      foot: '<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>' });
+  };
+  function permRows(v) {
+    const t = pm.tags.find((x) => x.id === v), base = t ? t.perms : v === 'none' ? ['look'] : [];
+    const needs = v !== 'off' && [...pm.extra].some((k) => !V.NO_LOOK.includes(k));
+    return V.PERMS.filter(([k]) => pm.mine(k)).map(([k, l, d]) => {
+      const auto = base.includes(k) || k === 'look', on = v !== 'off' && (base.includes(k) || pm.extra.has(k) || (k === 'look' && needs));
+      return `<div class="setting-row"><div><b>${l}</b><span class="muted">${d}</span></div><label class="switch"><input type="checkbox" value="${k}" data-change="adm-perm" ${on ? 'checked' : ''} ${auto || v === 'off' ? 'disabled' : ''} aria-label="${l}"><span></span></label></div>`;
+    }).join('');
+  }
+  /* Yetki formu (Yönetici paneli → Yetkiler) */
+  const accDraw = () => { UI.access.dirty = true; render({ keepScroll: true }); };
+  const accBar = () => { const b = $('#acc-bar'); if (b) setHTML(b, V.accessBar()); };
+  const accSend = async (op, body, msg) => {
+    const res = await window.Sync.admin(op, body);
+    if (!res.ok) {
+      toast(res.error, 'info');
+      if (res.status === 409) { UI.access = null; const o = await window.Sync.admin('overview'); if (o.ok) UI.adm.over = o; closeModal(); render({ keepScroll: true }); }
+      return false;
+    }
+    UI.access = null; UI.adm.over = res; UI.adm.users = null;
+    render({ keepScroll: true }); if (msg) toast(msg);
+    return true;
+  };
+  const accSave = (msg) => { const x = V.accessForm(); return accSend('access-save', { rev: x.rev, tags: x.tags, roles: x.roles }, msg); };
+  A['acc-reset'] = () => { UI.access = null; render({ keepScroll: true }); };
+  A['acc-save'] = async (el) => { el.disabled = true; if (!(await accSave('Kaydedildi · site yöneticisinin onayını bekliyor'))) el.disabled = false; };
+  A['acc-ok'] = async (el) => {
+    if (!V.accessForm()) return;
+    el.disabled = true;
+    if (UI.access.dirty && !(await accSave())) { el.disabled = false; return; }
+    const diff = V.accessDiff(), rev = V.accessForm().rev;
+    el.disabled = false;
+    if (!diff.length) return toast('Geçerli düzenle aynı; değişen bir şey yok', 'info');
+    openModal({ title: 'Yetkileri onayla', body: `<p class="small" style="margin:0">Onayladığın anda herkes için geçerli olur:</p><div class="list">${diff.map(([n, c, w, t]) => `<div class="list-item"><div class="grow stack" style="gap:4px;min-width:0"><div class="row" style="gap:6px;flex-wrap:wrap"><b>${esc(n)}</b><span class="badge ${c}">${w}</span></div><span class="small">${esc(t)}</span></div></div>`).join('')}</div>`,
+      foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary" data-action="acc-approve" data-rev="${rev}">${icon('check', 'ico-sm')}Onayla ve aktifleştir</button>` });
+  };
+  A['acc-approve'] = async (el) => {
+    el.disabled = true;
+    if (await accSend('access-ok', { rev: +el.dataset.rev }, 'Yetkiler aktif')) { closeModal(); window.Sync.load(true); } else el.disabled = false;
+  };
+  A['acc-ready'] = () => {
+    const x = V.accessForm(); if (!x) return;
+    const add = V.readyLeft(x).slice(0, 10 - x.tags.length); if (!add.length) return toast('En fazla 10 tag olabilir', 'info');
+    add.forEach(([id, name, perms]) => x.tags.push({ id, name, perms: perms.split(' ') }));
+    accDraw(); toast(add.map((t) => t[1]).join(', ') + ' eklendi; tiklerini kontrol edip kaydet');
+  };
+  A['acc-del'] = (el) => {
+    const x = V.accessForm(), t = x && x.tags.find((y) => y.id === el.dataset.id); if (!t) return;
+    x.tags = x.tags.filter((y) => y !== t); accDraw(); toast(`“${t.name}” kaldırıldı; onaylanınca geçerli olur`);
+  };
+  A['acc-name'] = (el) => {
+    const x = V.accessForm(), t = x && x.tags.find((y) => y.id === el.dataset.id); if (!t) return;
+    openModal({ title: 'Tag adı', form: 'acc-name', formAttrs: `data-id="${esc(t.id)}"`, body: `<div class="field"><label for="acc-nm">Ad</label><input class="input" id="acc-nm" name="name" maxlength="24" value="${esc(t.name)}" autocomplete="off"></div>`, foot: '<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Tamam</button>' });
+  };
+  A['adm-comm-roles'] = (el) => {
+    const c = C(el.dataset.id); if (!c || !UI.adm.over || !K.can('roles')) return;
+    const adv = UI.adm.over.advisors.filter((y) => y.community === c.id), lead = c.admins.map(U).filter(Boolean);
+    openModal({ title: c.name, body: `<div class="stack">
+      <div><b>Danışman hoca</b>${adv.map((y) => `<div class="row" style="gap:8px;margin-top:8px"><span class="grow" style="min-width:0"><span class="small">${esc(y.name)}</span><span class="xs muted" style="display:block;overflow-wrap:anywhere">${esc(y.email)}</span></span><button class="btn btn-sm" data-action="adm-advisor-off" data-id="${c.id}" data-email="${esc(y.email)}" data-name="${esc(y.name)}">Kaldır</button></div>`).join('') || '<div class="small muted">Atanmadı</div>'}</div>
+      <form data-form="adm-advisor" data-id="${c.id}" novalidate><label class="label" for="aa-mail">Danışman ekle</label><div class="row" style="gap:8px;flex-wrap:wrap"><input class="input grow" id="aa-mail" name="email" type="email" maxlength="254" autocomplete="off" placeholder="ad@uludag.edu.tr" style="min-width:180px"><button class="btn">Ekle</button></div><span class="xs muted">Hoca önce bu e-postayla siteye kaydolmalı.</span></form>
+      <div style="border-top:1px solid var(--border);padding-top:14px"><b>Lider</b><div class="small ${lead.length ? '' : 'muted'}">${lead.length ? lead.map((u) => esc(u.name)).join(', ') : 'Atanmadı'}</div></div>
+      <form class="lead-form" data-form="lead-assign" data-id="${c.id}" novalidate><label class="label" for="al-no">Lideri öğrenci numarasıyla ata</label><div class="row" style="gap:8px;flex-wrap:wrap"><input class="input grow" id="al-no" name="no" maxlength="15" inputmode="numeric" autocomplete="off" placeholder="Ör. 21360890" style="min-width:180px"><button class="btn">Lider yap</button></div><span class="xs muted">Önce kişiyi gösterip onayını isteriz. Eski lider moderatör olarak kalır.</span></form></div>`,
+      foot: '<button class="btn" data-action="close-modal">Kapat</button>' });
   };
   A['adm-user-del'] = (el) => {
     const u = ((UI.adm.users || {}).users || []).find((x) => x.id === +el.dataset.id); if (!u) return;
@@ -687,11 +805,41 @@
   A['show-record'] = () => openModal({ title: 'Saklanan hesap kaydı', body: `<p class="small muted">Sunucuda tutulan hesap kaydının sana gösterilen kısmı. Şifren sunucuda yalnızca tuzlu bir özet olarak saklanır; özet tarayıcıya hiçbir zaman gönderilmez.</p><div class="table-wrap"><pre class="code">${esc(JSON.stringify(window.Auth.record(), (k, v) => (['created', 'lastLogin', 'prevLogin', 'lockUntil', 'pwChanged'].includes(k) && v ? new Date(v).toLocaleString('tr-TR') : v), 2))}</pre></div>`, foot: '<button class="btn btn-primary" data-action="close-modal">Kapat</button>' });
 
   A.compose = (el) => openComposer({ type: el.dataset.type, community: el.dataset.community, pick: !!el.dataset.pick, feeling: !!el.dataset.feeling });
-  A['cs-type'] = (el) => { cs.type = el.dataset.value; if (cs.type !== 'post' && !canTarget(cs.type, cs.target)) cs.target = K.MANAGED[0]; if (cs.type === 'post') cs.target = ''; cs.visibility = cs.type === 'announcement' ? annVis(cs.target) : 'Herkese açık'; renderComposer(); };
+  A['cs-type'] = (el) => { cs.type = el.dataset.value; if (cs.type !== 'post' && !canTarget(cs.type, cs.target)) cs.target = firstTarget(cs.type); if (cs.type === 'post') cs.target = ''; cs.visibility = cs.type === 'announcement' ? annVis(cs.target) : 'Herkese açık'; renderComposer(); };
   A['cs-ev-cover-del'] = () => { cs.ev.cover = ''; cs.ev.coverFile = null; cs.ev.coverKey = ''; renderComposer(); };
   A['cs-form'] = (el) => { cs.ev.formMode = el.dataset.value; renderComposer(); };
   A['cs-q-add'] = () => { if (cs.ev.form.questions.length >= 15) return; cs.ev.form.questions.push({ label: '', type: 'text', options: '', required: false }); renderComposer(); setTimeout(() => { const ins = $$('.q-row input[data-csq$=":label"]'); ins[ins.length - 1]?.focus(); }, 30); };
   A['cs-q-del'] = (el) => { cs.ev.form.questions.splice(+el.dataset.i, 1); renderComposer(); };
+  A['cs-tag'] = (el) => {
+    const ta = $('#cs-text'), t = el.dataset.value; if (!cs || !ta) return;
+    if (el.getAttribute('aria-pressed') === 'true') cs.text = cs.text.replace(/\s?#([\p{L}\p{N}_]{2,40})/gu, (m, x) => (K.fold(x) === K.fold(t) ? '' : m)).trimStart();
+    else { const n = cs.text + (cs.text && !/\s$/.test(cs.text) ? ' ' : '') + '#' + t + ' '; if (n.length > 1000) return toast('Metin sınırı doldu', 'info'); cs.text = n; }
+    ta.value = cs.text; csTextChanged();
+  };
+  /* ---------- ilgi alanları ---------- */
+  async function saveInterests(list, msg) {
+    if (window.Sync.active()) { const d = await window.Sync.prefs({ interests: list }); if (!d.ok) return toast(d.error, 'info'); }
+    state.interests = list; closeModal(); refresh(); if (msg) toast(msg);
+  }
+  const INT_MAX = 12;
+  const intBox = (t, on) => `<label class="chip int-chip"><input type="checkbox" class="sr-only" name="t" value="${esc(t)}" ${on ? 'checked' : ''}>${esc(cap(t))}</label>`;
+  A.interests = () => {
+    const own = K.interests(), rest = K.TOPICS.map((x) => x.tag).filter((t) => !own.some((o) => K.fold(o) === K.fold(t)));
+    openModal({ title: 'İlgi alanların', form: 'interests', body: `<p class="small muted" style="margin:0">Seçtiklerin akışında ve Keşfet’te önce görünür. Başka üyeler görmez. En fazla ${INT_MAX}.</p><div class="row" id="int-list" style="flex-wrap:wrap;gap:8px">${own.map((t) => intBox(t, true)).join('')}${rest.map((t) => intBox(t, false)).join('')}</div>
+      <div class="field"><label for="int-new">Listede yoksa kendin ekle</label><div class="row" style="gap:8px"><input class="input grow" id="int-new" name="extra" maxlength="30" autocomplete="off" placeholder="Ör. dalış"><button type="button" class="btn" data-action="int-add">${icon('plus', 'ico-sm')}Ekle</button></div></div>`,
+      foot: '<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>' });
+  };
+  A['interests-skip'] = () => saveInterests([]);
+  // Yazılan konu listeye seçili eklenir; geçersizse false döner
+  function addInterest() {
+    const i = $('#int-new'), v = K.lower(i.value).replace(/[\s#]+/g, ''); if (!v) return true;
+    if (!/^[\p{L}\p{N}_]{2,30}$/u.test(v)) { toast('Yalnızca harf ve rakam kullan (2–30 karakter)', 'info'); return false; }
+    const old = $$('#int-list input').find((x) => K.fold(x.value) === K.fold(v));
+    if (old) old.checked = true; else K.appendHTML($('#int-list'), intBox(v, true));
+    i.value = ''; return true;
+  }
+  A['int-add'] = () => { addInterest(); };
+  A['discover-topic'] = (el) => { UI.discover.topic = el.dataset.value; render({ keepScroll: true }); };
   A['cs-toggle'] = (el) => { cs[el.dataset.key] = !cs[el.dataset.key]; renderComposer(); };
   A['cs-feel'] = (el) => { cs.feeling = cs.feeling === el.dataset.value ? '' : el.dataset.value; renderComposer(); };
   A['cs-remove-media'] = (el) => { cs.media.splice(+el.dataset.i, 1); renderComposer(); };
@@ -736,7 +884,7 @@
     if (p && window.Sync.isServerPost(p) && window.Sync.active()) { const d = await window.Sync.deletePost(p); if (!d.ok) return toast(d.error, 'info'); }
     state.posts = state.posts.filter((x) => x.id !== el.dataset.id); refresh(); toast('Gönderi silindi');
   } });
-  A['comm-settings'] = (el) => { if (!K.isAdmin() || !K.MANAGED.includes(el.dataset.id)) return; UI.adminComm = el.dataset.id; location.hash = '#/yonetim?tab=ayarlar'; };
+  A['comm-settings'] = (el) => { if (!K.roleCan(el.dataset.id, 'posting')) return; UI.adminComm = el.dataset.id; location.hash = '#/yonetim?tab=ayarlar'; };
   A['mod-remove-post'] = (el) => confirmModal({ title: 'Gönderiyi kaldır', text: 'Gönderi topluluktan kalıcı olarak kaldırılacak ve paylaşan kişiye bildirim gidecek. İşlem denetim kayıtlarına eklenir.', ok: 'Gönderiyi kaldır', danger: true, onOk: () => { const p = state.posts.find((x) => x.id === el.dataset.id); if (!p || !p.community || !K.manages(p.community)) return; const who = entity(p.author)?.name || 'Bir üye'; state.posts = state.posts.filter((x) => x !== p); state.audit.push({ ts: Date.now(), who: state.me, text: `${who} kişisinin gönderisi kaldırıldı (${C(p.community).name})` }); refresh(); toast('Gönderi kaldırıldı'); } });
   let reportShot = '';
   A.report = (el) => {
@@ -966,7 +1114,7 @@
     } });
   };
   A['cap-edit'] = (el) => {
-    const e = E(el.dataset.id); if (!e || !(K.canSeeResponses(e) || K.siteAdmin())) return;
+    const e = E(el.dataset.id); if (!e || !(K.eventCan(e, 'event') || K.can('content'))) return;
     if (e.srv) return openEventEdit(e);
     if (window.Sync.onEvent(e.id)) return toast('Bu etkinliğin kontenjanı sabit; siteden değiştirilemiyor.', 'info');
     openModal({ title: 'Katılım ayarları', form: 'cap-edit', formAttrs: `data-id="${e.id}"`, body: `<div class="field"><label for="cap-aud">Kimler katılabilir?</label><select class="select" id="cap-aud" name="aud">${[['herkes', 'Herkes'], ['uyeler', 'Yalnızca topluluk üyeleri']].map(([v, l]) => `<option value="${v}" ${(e.audience || 'herkes') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div><div class="field"><label for="cap-n">${esc(e.title)} · kontenjan</label><input class="input" type="number" id="cap-n" name="cap" min="1" max="100000" value="${+e.capacity > 0 ? +e.capacity : ''}" placeholder="Sınırsız" inputmode="numeric"><span class="xs muted">Şu an ${e.going} onaylı katılımcı var; kontenjan bundan az olamaz. Boş bırakırsan sınır kalkar ve katılım onaysız kesinleşir.</span></div>`,
@@ -983,7 +1131,7 @@
   }
   const tplCount = (c) => (state.formTemplates || []).filter((t) => t.community === c).length;
   A['cs-save-tpl'] = () => {
-    if (!cs || !K.isManager() || !K.MANAGED.includes(cs.target)) return toast('Şablonu kaydetmek için yönettiğin bir topluluk seç.', 'info');
+    if (!cs || !K.roleCan(cs.target, 'event')) return toast('Şablonu kaydetmek için yönettiğin bir topluluk seç.', 'info');
     const name = String(cs.tplName || '').trim().slice(0, 60);
     if (name.length < 2) return toast('Şablona bir ad ver.', 'info');
     if (tplCount(cs.target) >= 30) return toast('Bir toplulukta en fazla 30 şablon olabilir.', 'info');
@@ -1002,16 +1150,16 @@
       foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('check', 'ico-sm')}Şablonu kaydet</button>` });
   }
   A['tpl-new'] = () => {
-    if (!K.isManager() || !K.MANAGED.includes(UI.adminComm)) return;
+    if (!K.roleCan(UI.adminComm, 'event')) return;
     if (tplCount(UI.adminComm) >= 30) return toast('Bir toplulukta en fazla 30 şablon olabilir.', 'info');
     tp = { id: '', community: UI.adminComm, name: '', form: { fields: [], questions: [{ label: '', type: 'text', options: '', required: true }] } }; renderTpl();
   };
   A['tpl-edit'] = (el) => {
-    const t = (state.formTemplates || []).find((x) => x.id === el.dataset.id); if (!t || !K.isManager() || !K.MANAGED.includes(t.community)) return;
+    const t = (state.formTemplates || []).find((x) => x.id === el.dataset.id); if (!t || !K.roleCan(t.community, 'event')) return;
     tp = { id: t.id, community: t.community, name: t.name, form: { fields: t.fields.slice(), questions: t.questions.map((q) => ({ ...q })) } }; renderTpl();
   };
   A['tpl-del'] = (el) => {
-    const t = (state.formTemplates || []).find((x) => x.id === el.dataset.id); if (!t || !K.isManager() || !K.MANAGED.includes(t.community)) return;
+    const t = (state.formTemplates || []).find((x) => x.id === el.dataset.id); if (!t || !K.roleCan(t.community, 'event')) return;
     confirmModal({ title: 'Şablonu sil', text: `<b>${esc(t.name)}</b> şablonu silinecek. Bu şablonla oluşturulmuş etkinliklerin formları değişmez.`, ok: 'Sil', danger: true, onOk: () => { state.formTemplates = state.formTemplates.filter((x) => x !== t); state.audit.push({ ts: Date.now(), who: state.me, text: `${C(t.community).name}: “${t.name}” form şablonu silindi` }); refresh(); toast('Şablon silindi'); } });
   };
   A['tp-q-add'] = () => { if (!tp || tp.form.questions.length >= 15) return; tp.form.questions.push({ label: '', type: 'text', options: '', required: false }); renderTpl(); };
@@ -1053,10 +1201,10 @@
   A['notif-open'] = (el) => { const n = state.notifications.find((x) => x.id === el.dataset.id); n.read = true; save(); location.hash = n.link; if (location.hash === n.link) render(); };
   A['notif-read-all'] = () => { K.myNotifs().forEach((n) => (n.read = true)); refresh(); toast('Tüm bildirimler okundu'); };
 
-  A['mod-act'] = (el) => { const r = state.reports.find((x) => x.id === el.dataset.id); if (!r || !(K.isSite() || (K.isManager() && K.MANAGED.includes(r.community)))) return; const ACTS = ['Uyarı verildi', 'Kaldırıldı', 'Reddedildi', 'İtiraz edildi']; if (!ACTS.includes(el.dataset.do)) return; r.status = el.dataset.do; state.audit.push({ ts: Date.now(), who: state.me, text: `${r.target}: ${r.status.toLocaleLowerCase('tr')} (${r.reason})` }); refresh(); toast(`Şikâyet sonuçlandı: ${r.status}`); };
+  A['mod-act'] = (el) => { const r = state.reports.find((x) => x.id === el.dataset.id); if (!r || !(K.isSite() || K.roleCan(r.community, 'report'))) return; const ACTS = ['Uyarı verildi', 'Kaldırıldı', 'Reddedildi', 'İtiraz edildi']; if (!ACTS.includes(el.dataset.do)) return; r.status = el.dataset.do; state.audit.push({ ts: Date.now(), who: state.me, text: `${r.target}: ${r.status.toLocaleLowerCase('tr')} (${r.reason})` }); refresh(); toast(`Şikâyet sonuçlandı: ${r.status}`); };
   // Lider onaylarken üyeye kendi topluluğunun etiketlerinden atar
   function decideMember(ref, ok, tags = []) {
-    if (!K.isAdmin()) return;
+    if (!K.commsFor('members').length) return;
     let name, comm, given = [];
     if (ref.app) {   // kayıtta kulüp seçen üyenin başvurusu
       const apps = K.readApps(); const a = apps.find((x) => x.id === ref.app);
@@ -1090,10 +1238,10 @@
     let name, club;
     if (ref.app) { const a = K.readApps().find((x) => x.id === ref.app); if (!a) return refresh(); name = a.name; club = a.club; }
     else { const x = state.memberRequests[+ref.i]; if (!x) return refresh(); name = U(x.user).name; club = x.community; }
-    const tags = state.tags.filter((t) => t.community === club);
+    const tags = state.tags.filter((t) => t.community === club && K.roleCan(club, 'tags'));
     openModal({ title: 'Üyeliği onayla', form: 'member-approve', body: `<p><b>${esc(name)}</b> · ${esc(C(club).name)} üyeliğini onaylıyorsun.</p>
       <input type="hidden" name="app" value="${esc(ref.app || '')}"><input type="hidden" name="i" value="${esc(ref.i ?? '')}">
-      <div class="field"><span class="label">Etiket ata <span class="muted">(isteğe bağlı)</span></span>${tags.length ? `<div class="tag-pick">${tags.map((t) => `<label class="tag-check"><input type="checkbox" name="tags" value="${esc(t.id)}">${V.tagChip(t)}</label>`).join('')}</div><span class="xs muted">Atadığın etiketlerdeki iş ve staj ilanları üyeye “Sana uygun” olarak gösterilir.</span>` : `<span class="small muted">Bu topluluğun henüz etiketi yok. <a class="link" href="#/yonetim?tab=etiketler">Etiketler</a> sekmesinden oluşturabilirsin.</span>`}</div>`,
+      <div class="field"><span class="label">Etiket ata <span class="muted">(isteğe bağlı)</span></span>${tags.length ? `<div class="tag-pick">${tags.map((t) => `<label class="tag-check"><input type="checkbox" name="tags" value="${esc(t.id)}">${V.tagChip(t)}</label>`).join('')}</div><span class="xs muted">Atadığın etiketlerdeki iş ve staj ilanları üyeye “Sana uygun” olarak gösterilir.</span>` : `<span class="small muted">${K.roleCan(club, 'tags') ? 'Bu topluluğun henüz etiketi yok. <a class="link" href="#/yonetim?tab=etiketler">Etiketler</a> sekmesinden oluşturabilirsin.' : 'Bu toplulukta etiket verme yetkin yok.'}</span>`}</div>`,
       foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('check', 'ico-sm')}Onayla</button>` });
   };
   // Site yöneticisi: mezun başvurusunu doğrular, başvuru topluluk liderine geçer
@@ -1165,7 +1313,7 @@
       foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>` });
   };
 
-  A['mod-remove'] = (el) => { const c = C(UI.adminComm); if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || c.admins.includes(el.dataset.id) || !U(el.dataset.id)) return; if (window.Sync.onCommunity(c.id)) return window.Sync.modSet(c.id, el.dataset.id, false).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast('Moderatör yetkisi kaldırıldı'); }); c.moderators = c.moderators.filter((x) => x !== el.dataset.id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(el.dataset.id).name} moderatörlükten alındı (${c.name})` }); refresh(); toast('Moderatör yetkisi kaldırıldı'); };
+  A['mod-remove'] = (el) => { const c = C(UI.adminComm); if (!c || !K.roleCan(c.id, 'mod') || c.admins.includes(el.dataset.id) || !U(el.dataset.id)) return; if (window.Sync.onCommunity(c.id)) return window.Sync.modSet(c.id, el.dataset.id, false).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast('Moderatör yetkisi kaldırıldı'); }); c.moderators = c.moderators.filter((x) => x !== el.dataset.id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(el.dataset.id).name} moderatörlükten alındı (${c.name})` }); refresh(); toast('Moderatör yetkisi kaldırıldı'); };
 
   A.unblock = (el) => { state.privacy.blocked.splice(+el.dataset.i, 1); refresh(); toast('Engel kaldırıldı'); };
   // Engelleme henüz sunucuda değil: gerçek hesapta hiçbir etkisi olmayacağı için sunulmaz
@@ -1295,6 +1443,12 @@
 
   /* =============== form gönderimleri =============== */
   const F = {};
+  F.interests = (f) => {
+    if (!addInterest()) return;
+    const list = [...f.querySelectorAll('input[name="t"]:checked')].map((x) => x.value);
+    if (list.length > INT_MAX) return toast(`En fazla ${INT_MAX} konu seçebilirsin; ${list.length - INT_MAX} tanesini kaldır.`, 'info');
+    saveInterests(list, 'İlgi alanların kaydedildi');
+  };
   /* ---------- 4: reklamlar ---------- */
   const AD_CTAS = ['İncele', 'Menüyü gör', 'Rezervasyon', 'Kirala', 'Randevu al', 'Hemen al', 'Kayıt ol'];
   const AD_SCENES = ['coffee', 'mountain', 'camp', 'bike', 'music', 'code', 'city', 'sea'];
@@ -1333,7 +1487,7 @@
   };
   /* ---------- 4: öne çıkarma (promosyon) ---------- */
   const promoTarget = (kind, id) => {
-    if (kind === 'event') { const e = E(id); return e && K.isAdmin() && K.canSeeResponses(e) && !K.isPast(e) ? { title: e.title, community: e.communities.find((c) => K.MANAGED.includes(c)) } : null; }
+    if (kind === 'event') { const e = E(id); return e && K.eventCan(e, 'promo') && !K.isPast(e) ? { title: e.title, community: e.communities.find((c) => K.roleCan(c, 'promo')) } : null; }
     if (kind === 'listing') { const l = (state.listings || []).find((x) => x.id === id); return l && K.isBrand() && l.page === K.BRAND_PAGE && l.deadline > Date.now() ? { title: l.title, page: l.page } : null; }
     return null;
   };
@@ -1365,7 +1519,7 @@
     refresh(); toast(ok ? `Öne çıkarma onaylandı · ${x.days} gün yayında` : 'Öne çıkarma reddedildi');
   };
   /* ---------- 7: sponsoru puanla (onaylanan destekten sonra lider ya da moderatör) ---------- */
-  const ratablePledge = (el) => { const n = N(el.dataset.need); const p = n && (n.pledges || []).find((x) => x.id === el.dataset.id); return n && p && p.status === 'approved' && K.manages(n.community) ? { n, p } : null; };
+  const ratablePledge = (el) => { const n = N(el.dataset.need); const p = n && (n.pledges || []).find((x) => x.id === el.dataset.id); return n && p && p.status === 'approved' && K.roleCan(n.community, 'rate') ? { n, p } : null; };
   A['pledge-rate'] = (el) => {
     const x = ratablePledge(el); if (!x) return; const { n, p } = x;
     openModal({ title: 'Sponsoru puanla', form: 'pledge-rate', formAttrs: `data-need="${n.id}" data-id="${esc(p.id)}"`,
@@ -1528,20 +1682,19 @@
   };
   /* ---------- 12: e-dergi ---------- */
   A['mag-new'] = () => {
-    if (!K.isAdmin()) return;
+    if (!K.commsFor('learn').length) return;
     const now = Date.now();
-    const evs = state.events.filter((e) => e.start < now && e.communities.some((c) => K.MANAGED.includes(c))).sort((a, b) => b.start - a.start);
+    const evs = state.events.filter((e) => e.start < now && K.eventCan(e, 'learn')).sort((a, b) => b.start - a.start);
     if (!evs.length) return toast('Dergiye eklenecek geçmiş etkinlik yok', 'info');
     openModal({ title: 'Yeni e-dergi sayısı', form: 'mag-new', body: `<p class="small muted">Seçtiğin geçmiş etkinliklerin açıklaması, puanları, katılımcı yorumları ve sosyal medya paylaşımları dergi sayfasına otomatik eklenir.</p><div class="form-grid">
-      <div class="field"><label for="mg-comm">Topluluk</label><select class="select" id="mg-comm" name="comm">${K.MANAGED.map((id) => `<option value="${id}">${esc(C(id).name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="mg-comm">Topluluk</label><select class="select" id="mg-comm" name="comm">${K.commsFor('learn').map((id) => `<option value="${id}">${esc(C(id).name)}</option>`).join('')}</select></div>
       <div class="field"><label for="mg-issue">Sayı</label><input class="input" id="mg-issue" name="issue" maxlength="30" value="Sayı ${((state.magazines || []).length + 1)}"></div>
       <div class="field full"><label for="mg-title">Başlık *</label><input class="input" id="mg-title" name="title" maxlength="70" required placeholder="Ör. Kış Bülteni"></div>
       <div class="field full"><label for="mg-intro">Giriş yazısı *</label><textarea class="textarea" id="mg-intro" name="intro" maxlength="800" required></textarea></div>
       <fieldset class="field full" style="border:0;padding:0;margin:0"><legend class="label" style="margin-bottom:6px">Etkinlikler (seçtiğin toplulukla ilgili olanlar)</legend><div class="stack" style="gap:6px">${evs.map((e) => `<label class="radio-item"><input type="checkbox" name="ev" value="${e.id}"><span class="grow">${esc(e.title)} <span class="xs muted">· ${e.communities.map((c) => esc(C(c)?.name || '')).join(' + ')} · ${K.fmt.short(e.start)}</span></span></label>`).join('')}</div></fieldset></div>`, foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${icon('file', 'ico-sm')}Yayınla</button>` });
   };
   F['mag-new'] = (f) => {
-    if (!K.isAdmin()) return closeModal();
-    const comm = K.MANAGED.includes(f.comm.value) ? f.comm.value : '';
+    const comm = K.roleCan(f.comm.value, 'learn') ? f.comm.value : '';
     const evs = $$('input[name="ev"]:checked', f).map((x) => x.value).filter((id) => { const e = E(id); return e && e.start < Date.now() && e.communities.includes(comm); });
     const title = f.title.value.trim(), intro = f.intro.value.trim();
     if (!comm) return toast('Topluluk seç.', 'info');
@@ -1603,17 +1756,53 @@
   };
   // Akademisyen: lideri öğrenci numarasıyla ata · Site yöneticisi: akademisyen ekle
   F['adm-search'] = (f) => { UI.adm.q = f.q.value.trim(); UI.adm.page = 0; UI.adm.users = null; UI.adm.error = ''; render({ keepScroll: true }); };
+  F['adm-perms'] = async (f) => {
+    const v = f.tag.value, on = v !== 'off', b = f.querySelector('.btn-primary');
+    const had = pm.tags.find((t) => t.id === v), perms = on ? [...pm.extra].filter((k) => !had || !had.perms.includes(k)) : [];
+    b.disabled = true;
+    const res = await window.Sync.admin('set', { user: +f.dataset.id, on, tag: had ? v : '', perms });
+    if (!res.ok) { b.disabled = false; return toast(res.error, 'info'); }
+    UI.adm.over = res; UI.adm.users = null; UI.adm.error = '';
+    closeModal(); window.Sync.load(true); render({ keepScroll: true }); toast(on ? 'Yetkiler kaydedildi' : 'Bütün yetkileri alındı');
+  };
+  const accName = (f, skip) => {
+    const x = V.accessForm(), n = f.name.value.trim().replace(/\s+/g, ' ');
+    if (!x) return '';
+    if (n.length < 2) { toast('Tag adı en az 2 karakter olmalı', 'info'); return ''; }
+    if (x.tags.some((t) => t.id !== skip && lower(t.name) === lower(n))) { toast('Bu adla bir tag zaten var', 'info'); return ''; }
+    return n;
+  };
+  F['acc-tag'] = (f) => {
+    const n = accName(f); if (!n) return;
+    const x = UI.access; if (x.tags.length >= 10) return toast('En fazla 10 tag olabilir', 'info');
+    x.tags.push({ id: 't' + Math.random().toString(36).slice(2, 10), name: n, perms: [] }); accDraw(); toast(`“${n}” eklendi; şimdi yetkilerini tikle`);
+  };
+  F['acc-name'] = (f) => {
+    const n = accName(f, f.dataset.id), t = n && UI.access.tags.find((y) => y.id === f.dataset.id); if (!t) return;
+    t.name = n; closeModal(); accDraw();
+  };
+  F['adm-perm-find'] = async (f) => {
+    const q = f.q.value.trim(); if (q.length < 2) return toast('Kişinin adını, kullanıcı adını ya da e-postasını yaz', 'info');
+    const b = f.querySelector('button'); b.disabled = true;
+    const res = await window.Sync.admin('users', { q, page: 0 });
+    b.disabled = false;
+    if (!res.ok) return toast(res.error, 'info');
+    const list = res.users.filter((u) => !u.admin && u.kind !== 'sponsor').slice(0, 10);
+    if (!list.length) return toast('Yetki verilebilecek bir üye bulunamadı', 'info');
+    if (list.length === 1) { const x = document.createElement('button'); x.dataset.id = list[0].id; return A['adm-perms'](x); }
+    openModal({ title: 'Kişi seç', body: `<div class="list">${list.map((u) => `<div class="list-item"><span class="grow" style="min-width:0"><b>${esc(u.name)}</b><span style="overflow-wrap:anywhere">@${esc(u.username)} · ${esc(u.email)}${u.verified ? '' : ' · doğrulanmadı'}</span></span><button class="btn btn-sm" data-action="adm-perms" data-id="${u.id}" ${u.verified ? '' : 'disabled'} aria-label="${esc(u.name)} kişisini seç">Seç</button></div>`).join('')}</div>${res.total > list.length ? '<p class="xs muted">Aradığın kişi yoksa aramayı daralt.</p>' : ''}`, foot: '<button class="btn" data-action="close-modal">Vazgeç</button>' });
+  };
   F['adm-advisor'] = async (f) => {
     const email = f.email.value.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+$/.test(email)) return toast('Hocanın e-postasını yaz', 'info');
     const b = f.querySelector('button'); b.disabled = true;
     const res = await window.Sync.admin('advisor', { community: f.dataset.id, email, on: true });
     if (!res.ok) { b.disabled = false; return toast(res.error, 'info'); }
-    UI.adm.over = res; render({ keepScroll: true }); toast(`${res.name}, ${C(f.dataset.id).name} danışmanı oldu`);
+    UI.adm.over = res; closeModal(); render({ keepScroll: true }); toast(`${res.name}, ${C(f.dataset.id).name} danışmanı oldu`);
   };
   F['lead-assign'] = (f) => {
     const a = K.myAcademic(); const c = C(f.dataset.id);
-    if (!a || !c || !K.advises(c.id)) return toast('Yalnızca danışmanı olduğun topluluğun liderini atayabilirsin', 'info');
+    if (!c || !(K.can('roles') || K.roleCan(c.id, 'lead'))) return toast('Bu topluluğun liderini atama yetkin yok', 'info');
     const no = f.no.value.trim();
     if (!/^[0-9A-Za-z]{4,15}$/.test(no)) return toast('Geçerli bir öğrenci numarası yaz (4–15 harf ya da rakam).', 'info');
     if (window.Sync.onCommunity(c.id)) return window.Sync.leadAssign(c.id, no).then((q) => {
@@ -1625,7 +1814,7 @@
         if (!d.ok) return toast(d.error, 'info');
         const u = d.assigned === d.me ? me() : U('x' + d.assigned);
         const name = u ? u.name : 'Üye';
-        state.audit.push({ ts: Date.now(), who: state.me, by: acadBy(a), text: `${name} ${c.name} lideri olarak atandı` });
+        if (a) state.audit.push({ ts: Date.now(), who: state.me, by: acadBy(a), text: `${name} ${c.name} lideri olarak atandı` });
         refresh(); toast(`${name} artık ${c.name} lideri`);
       } });
     });
@@ -1714,7 +1903,7 @@
     save(); closeModal(); UI.jobs.tab = 'benim'; location.hash = '#/ilanlar?tab=benim'; jobsRender(); toast('İlan yayınlandı');
   };
   F['tag-create'] = (f) => {
-    if (!K.isAdmin()) return;
+    if (!K.roleCan(UI.adminComm, 'tags')) return;
     const name = f.elements.name.value.trim().replace(/\s+/g, ' ');
     const sel = f.querySelector('input[name="color"]:checked');
     const color = sel && sel.value === 'custom' ? f.elements.custom.value : sel ? sel.value : '';
@@ -1940,7 +2129,7 @@
     confirmModal({ title: 'E-postayı değiştir', text: 'Bekleyen kayıt iptal edilir ve formu yeniden doldurursun. Gönderilen kod geçersiz olur.', ok: 'Formu yeniden aç', onOk: leave });
   };
   F['block-add'] = (f) => { if (K.mode === 'account') return; const n = f.name.value.trim(); if (!n) return; state.privacy.blocked.push(n); refresh(); toast('Kullanıcı engellendi'); };
-  F['assign-mod'] = (f) => { const c = C(UI.adminComm); const id = f.user.value; if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || !U(id)) return toast('Moderatörleri yalnızca topluluk lideri seçer', 'info'); if (window.Sync.onCommunity(c.id)) return window.Sync.modSet(c.id, id, true).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast(`${U(id).name} moderatör olarak atandı`); }); if (!c.moderators.includes(id)) c.moderators.push(id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(id).name} moderatör olarak atandı (${c.name})` }); refresh(); toast(`${U(id).name} moderatör olarak atandı`); };
+  F['assign-mod'] = (f) => { const c = C(UI.adminComm); const id = f.user.value; if (!c || !K.roleCan(c.id, 'mod') || !U(id)) return toast('Bu toplulukta moderatör atama yetkin yok', 'info'); if (window.Sync.onCommunity(c.id)) return window.Sync.modSet(c.id, id, true).then((d) => { if (!d.ok) return toast(d.error, 'info'); refresh(); toast(`${U(id).name} moderatör olarak atandı`); }); if (!c.moderators.includes(id)) c.moderators.push(id); state.audit.push({ ts: Date.now(), who: state.me, text: `${U(id).name} moderatör olarak atandı (${c.name})` }); refresh(); toast(`${U(id).name} moderatör olarak atandı`); };
   F.chat = (f) => {
     if (noMsg()) return;
     const conv = state.conversations.find((c) => c.id === f.dataset.id);
@@ -1978,6 +2167,25 @@
 
   /* =============== değişiklik olayları =============== */
   const CH = {};
+  const permDraw = (v, key) => { setHTML($('#ap-list'), permRows(v)); const x = key && $(`#ap-list input[value="${key}"]`); if (x) x.focus(); };
+  CH['adm-tag'] = (el) => permDraw(el.value);
+  CH['adm-perm'] = (el) => { if (el.checked) pm.extra.add(el.value); else pm.extra.delete(el.value); permDraw(el.form.tag.value, el.value); };
+  // Yetki formunda tik: panel isteyen bir yetki açılınca "Paneli izleme" de açılır, o açıkken kapatılamaz
+  CH['acc-tick'] = (el) => {
+    const x = V.accessForm(); if (!x) return;
+    const { group, id, perm } = el.dataset, tag = group === 'tag', t = tag && x.tags.find((y) => y.id === id), list = tag ? t && t.perms : x.roles[id];
+    if (!list) return;
+    const set = new Set(list); if (el.checked) set.add(perm); else set.delete(perm);
+    if (tag && !set.has('look') && [...set].some((k) => !V.NO_LOOK.includes(k))) {
+      set.add('look');
+      if (perm === 'look') toast('Seçili diğer yetkiler panelde kullanılıyor; önce onları kapat', 'info');
+      const box = $(`[data-change="acc-tick"][data-id="${id}"][data-perm="look"]`); if (box) box.checked = true;
+    }
+    // Sıra sunucudakiyle aynı kalsın: karşılaştırma sıraya bakar
+    const next = (tag ? V.PERMS : V.COMM_PERMS).map(([k]) => k).filter((k) => set.has(k));
+    if (tag) t.perms = next; else x.roles[id] = next;
+    x.dirty = true; accBar();
+  };
   CH['feed-sort'] = (el) => { UI.feedSort = el.value; render({ keepScroll: true }); };
   CH['discover-filter'] = (el) => { UI.discover[el.dataset.key] = el.value; const box = $('#discover-results'); if (box) setHTML(box, V.discoverResults(box.dataset.tab)); };
   CH['media-comm'] = (el) => { UI.mediaComm = el.value; render({ keepScroll: true }); };
@@ -1996,12 +2204,12 @@
   CH['jobs-followed'] = (el) => { UI.jobs.followed = el.checked; jobsRender(); };
   CH['tag-color'] = (el) => {
     const t = state.tags.find((x) => x.id === el.dataset.id);
-    if (!t || !K.isAdmin() || !K.MANAGED.includes(t.community) || !HEX.test(el.value)) return;
+    if (!t || !K.roleCan(t.community, 'tags') || !HEX.test(el.value)) return;
     t.color = el.value.toUpperCase(); save(); refresh(); toast(`“${t.name}” rengi güncellendi`);
   };
   A['tag-del'] = (el) => {
     const t = state.tags.find((x) => x.id === el.dataset.id);
-    if (!t || !K.isAdmin() || !K.MANAGED.includes(t.community)) return;
+    if (!t || !K.roleCan(t.community, 'tags')) return;
     const used = state.listings.filter((l) => l.tags.includes(t.id)).length;
     confirmModal({ title: 'Etiketi sil', text: `<b>${esc(t.name)}</b> etiketi silinecek${used ? ` ve ${used} ilandan kaldırılacak` : ''}. Bu işlem geri alınamaz.`, ok: 'Sil', danger: true, onOk: () => {
       state.tags = state.tags.filter((x) => x !== t);
@@ -2022,7 +2230,7 @@
     renderComposer();
   };
   CH['comm-setting'] = (el) => {
-    const c = C(UI.adminComm); if (!K.isAdmin() || !c || !K.MANAGED.includes(c.id) || el.dataset.key !== 'memberPosts') return;
+    const c = C(UI.adminComm); if (!c || !K.roleCan(c.id, 'posting') || el.dataset.key !== 'memberPosts') return;
     c.memberPosts = el.checked;
     state.audit.push({ ts: Date.now(), who: state.me, text: `${c.name}: üye paylaşımı ${el.checked ? 'açıldı' : 'kapatıldı'}` });
     save(); toast(el.checked ? 'Üyeler artık toplulukta paylaşım yapabilir' : 'Toplulukta yalnızca yönetici ve moderatörler paylaşım yapabilir');
@@ -2056,7 +2264,7 @@
   };
   CH['tp-tpl'] = (el) => { const t = FORM_TPL[el.value]; if (!t || !tp) return; tp.form = { fields: t.fields.slice(), questions: t.questions.map((q) => ({ ...q })) }; if (!tp.name.trim()) tp.name = t.name; renderTpl(); };
   F['tpl-save'] = () => {
-    if (!tp || !K.isManager() || !K.MANAGED.includes(tp.community)) return closeModal();
+    if (!tp || !K.roleCan(tp.community, 'event')) return closeModal();
     const name = String(tp.name || '').trim().slice(0, 60);
     if (name.length < 2) return toast('Şablona bir ad ver.', 'info');
     const r = cleanForm(tp.form); if (r.error) return toast(r.error, 'info');
@@ -2079,7 +2287,7 @@
   };
   CH['rate-month'] = (el) => { UI.rateMonth = el.value; render({ keepScroll: true }); };
   CH['member-role'] = (el) => {
-    if (!K.isAdmin()) return;
+    if (!K.roleCan(UI.adminComm, 'mod')) return;
     const c = C(UI.adminComm); const id = el.dataset.id; const u = U(id);
     if (!c || !u || id === state.me || c.admins.includes(id)) return;
     const mod = el.value === 'moderator';
@@ -2132,7 +2340,7 @@
     if (file.size > 10 * 1024 * 1024) { toast('Görsel 10 MB sınırını aşıyor', 'info'); return null; }
     return file;
   };
-  const canManage = (c) => c && K.isManager() && K.MANAGED.includes(c.id);
+  const canManage = (c) => c && K.roleCan(c.id, 'profile');
   CH['pp-file'] = async (el) => {
     const file = photoFile(el); if (!file) return;
     const m = me(); if (K.isBrand()) return;
@@ -2257,7 +2465,7 @@
     if (t.matches('[data-tp]') && tp) tp[t.dataset.tp] = t.value.slice(0, 60);
     if (t.matches('[data-cs]') && cs) {
       setCs(t.dataset.cs, t.value);
-      if (t.dataset.cs === 'text') { const c = $('#cs-count'); if (c) { c.textContent = `${t.value.length} / 1000`; c.classList.toggle('warn', t.value.length > 950); } }
+      if (t.dataset.cs === 'text') csTextChanged();
     }
     if (t.id === 'discover-q') {
       UI.discover.q = t.value;

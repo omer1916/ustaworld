@@ -333,6 +333,33 @@
   const replaceHTML = (el, html) => { el.replaceWith(fragment(html)); };
   const appendHTML = (el, html) => { el.append(fragment(html)); };
   const lower = (s) => String(s || '').toLocaleLowerCase('tr');
+  /* ---------------- hashtag ve ilgi alanları ---------------- */
+  // "#Eğitim" ile "#egitim" aynı sayılır (sunucu: Stats.Fold)
+  const fold = (s) => lower(s).replace(/[çğıöşüâîû]/g, (c) => 'cgiosuaiu'['çğıöşüâîû'.indexOf(c)]);
+  const hashtags = (t) => { const seen = new Map(); for (const m of String(t || '').matchAll(/#([\p{L}\p{N}_]{2,40})/gu)) if (!seen.has(fold(m[1]))) seen.set(fold(m[1]), lower(m[1])); return [...seen.values()]; };
+  const words = (t) => fold(t).split(/[^\p{L}\p{N}_]+/u).filter((x) => x.length > 1);
+  // Konular: ad ve aynı konuya sayılan etiketler
+  const TOPICS = [
+    ['eğitim', 'ders', 'kurs', 'atölye', 'seminer', 'sertifika'], ['spor', 'bisiklet', 'futbol', 'basketbol', 'voleybol', 'koşu', 'fitness', 'yüzme'], ['gezi', 'seyahat', 'tur', 'rota', 'keşif'],
+    ['müzik', 'konser', 'jam', 'gitar', 'açıksahne', 'koro'], ['teknoloji', 'yazılım', 'kod', 'meetup', 'yapayzeka', 'robotik'], ['sanat', 'sergi', 'resim', 'tiyatro', 'sinema', 'dans'],
+    ['doğa', 'kamp', 'yürüyüş', 'dağcılık', 'uludağ', 'çevre'], ['fotoğraf', 'fotoyürüyüşü', 'kamera'], ['gönüllülük', 'yardım', 'gönüllü', 'sosyalsorumluluk'], ['kariyer', 'staj', 'iş', 'girişimcilik', 'mülakat'],
+    ['bilim', 'araştırma', 'proje', 'deney'], ['kitap', 'edebiyat', 'şiir', 'okuma'], ['oyun', 'espor', 'satranç'], ['yemek', 'kahve', 'mutfak']
+  ].map((l) => ({ tag: l[0], keys: l.map(fold) }));
+  const topicKeys = (tag) => (TOPICS.find((t) => t.keys[0] === fold(tag)) || { keys: [fold(tag)] }).keys;
+  const interests = () => state.interests || [];
+  const commKeys = (c) => (c ? [...(c.tags || []).map(fold), ...words(c.category)] : []);
+  const eventKeys = (e) => (e ? [...words(e.category), ...hashtags(e.desc).map(fold), ...(e.communities || []).flatMap((id) => commKeys(state.communities[id]))] : []);
+  const postKeys = (p) => [...hashtags(p.text).map(fold), ...commKeys(state.communities[p.community]), ...(p.event ? eventKeys(state.events.find((e) => e.id === p.event)) : [])];
+  const onTopic = (keys, tags) => tags.some((t) => topicKeys(t).some((k) => keys.includes(k)));
+  const forMe = (keys) => interests().length > 0 && onTopic(keys, interests());
+  // Paylaşımlardaki hashtagler: [{ tag, n, likes }], çok kullanılandan aza
+  function tagStats(posts) {
+    const by = new Map();
+    posts.forEach((p) => hashtags(p.text).forEach((t) => { const x = by.get(fold(t)) || { tag: t, n: 0, likes: 0, ts: 0 }; x.n++; x.likes += p.likes || 0; x.ts = Math.max(x.ts, p.ts); by.set(fold(t), x); }));
+    return [...by.values()].sort((a, b) => b.n - a.n || b.likes - a.likes || b.ts - a.ts);
+  }
+  // Gündem: son 30 günde görebildiğin paylaşımlar; hiç yoksa bütün paylaşımlar
+  const trends = (n = 8) => { const now = tagStats(state.posts.filter((p) => Date.now() - p.ts < 30 * 864e5)); return (now.length ? now : tagStats(state.posts)).slice(0, n); };
   const nf = new Intl.NumberFormat('tr-TR');
   const num = (n) => nf.format(n);
   const uid = (p = 'id') => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -436,17 +463,27 @@
   // Akademisyen lider yetkisi taşıdığı için yöneticiye giden bildirimleri de görür
   const myNotifs = () => state.notifications.filter((n) => (mode !== 'account' || !state.notifSettings || state.notifSettings[n.type] !== false) && (!n.for || n.for.includes(state.role) || (state.role === 'akademisyen' && n.for.includes('yonetici'))) && (!n.site || isSite()));
   const pendingPledges = (n) => (n.pledges || []).filter((p) => p.status === 'pending');
-  const canApproveSupport = (n) => !!n && isAdmin() && MANAGED.includes(n.community);
+  const canApproveSupport = (n) => !!n && roleCan(n.community, 'need');
   const membersOnly = (e) => !!e && e.audience === 'uyeler';
   const canJoinEvent = (e) => !membersOnly(e) || e.communities.some((id) => state.communities[id] && state.communities[id].joined) || (isManager() && e.communities.some((id) => MANAGED.includes(id)));
   // Site yöneticisi demo rolü değil: ayrı yönetici girişiyle (#/admin) açılan oturum
   // Topluluk ayarı: üyeler toplulukta paylaşım yapabilir mi (yönetici ve moderatörler her zaman yapabilir)
   const manages = (id) => isManager() && MANAGED.includes(id);
+  // Topluluktaki görevinin bu işe yetkisi var mı (sunucu: Access.Comm; site yönetiminin onayladığı yetki formundan gelir)
+  const DEMO_MOD = ['announce', 'event', 'regs', 'rate', 'report', 'profile'];
+  const roleCan = (id, perm) => manages(id) && (mode === 'account' ? (((state.may || {})[id]) || []).includes(perm) : leads() || DEMO_MOD.includes(perm));
+  const commsFor = (perm) => MANAGED.filter((id) => roleCan(id, perm));
+  // Etkinlik ekibi (yalnızca o etkinlikte): lider düzenler ve kayıtları onaylar, moderatör kayıtları onaylar
+  const eventRole = (e) => (e && mode === 'account' && (state.eventMay || {})[e.id]) || '';
+  const eventMan = (e, perm) => !!e && e.communities.some((id) => roleCan(id, perm));
+  const eventCan = (e, perm) => eventMan(e, perm) || (perm === 'regs' && !!eventRole(e)) || (perm === 'event' && eventRole(e) === 'lead');
   const canPostIn = (c) => !!c && c.joined && (c.memberPosts !== false || manages(c.id));
   // Sunucudaki site yöneticisi hesabı (web.config "SiteAdmins"). Yalnızca ekranı açar; yetkiyi her istekte sunucu denetler.
   const siteAdmin = () => mode === 'account' && !!((window.Auth && window.Auth.account && window.Auth.account()) || {}).siteAdmin;
-  // Admin etiketi: yönetici panelini yalnızca izler (değiştiren her işlemi sunucu da reddeder)
+  // Yetkili hesap: yönetici panelini izler, ayrıca kendisine verilen yetkileri kullanır (her işlemi sunucu da denetler)
   const siteViewer = () => !siteAdmin() && mode === 'account' && !!((window.Auth && window.Auth.account && window.Auth.account()) || {}).adminTag;
+  // Tagından ya da ayrıca verilen yetki (sunucu: Access.Site). Site yöneticisi hepsine sahiptir.
+  const can = (perm) => siteAdmin() || (mode === 'account' && (((window.Auth && window.Auth.account && window.Auth.account()) || {}).perms || []).includes(perm));
   const roleLabel = (k) => (siteAdmin() && k === 'akademisyen' ? 'Site yöneticisi' : ROLES[k].label);
   const manageLabel = () => 'Yönetim paneli';
   const isSite = () => !!(window.Admin && window.Admin.session());
@@ -488,7 +525,7 @@
   // Kontenjanı belirlenmiş etkinlikte katılım istekleri topluluk yöneticilerinin onayıyla kesinleşir
   const needsApproval = (e) => !!e && +e.capacity > 0 && e.approval !== false;
   const myRequest = (e) => ((e && e.responses) || []).find((x) => x.user === state.me) || null;
-  const canSeeResponses = (e) => !!e && (state.role === 'moderator' || leads()) && e.communities.some((id) => MANAGED.includes(id));
+  const canSeeResponses = (e) => eventCan(e, 'regs');
 
   /* ---------------- etkinlik değerlendirme (puanlama + yorum) ----------------
      Etkinlik bittikten sonra katılan üyeler 1-5 yıldız verir, isteğe bağlı yorum yazar.
@@ -819,7 +856,7 @@
   /* ---------------- eğitimler ---------------- */
   const instructorOf = (t) => !t || !t.instructor ? null : t.instructor.kind === 'academic' ? (() => { const a = (state.academics || []).find((x) => x.id === t.instructor.id); return a ? { kind: 'academic', name: a.title + ' ' + a.name, sub: a.dept || 'Akademisyen', a } : null; })() : (() => { const pg = state.pages[t.instructor.id]; return pg ? { kind: 'page', name: pg.name, sub: pg.category, pg } : null; })();
   const isInstructor = (t) => !!t && !!t.instructor && ((t.instructor.kind === 'academic' && isAcademic() && (myAcademic() || {}).id === t.instructor.id) || (t.instructor.kind === 'page' && isBrand() && t.instructor.id === brandPage()));
-  const canCreateTraining = () => isAdmin() || isAcademic() || isBrand();
+  const canCreateTraining = () => commsFor('learn').length > 0 || isAcademic() || isBrand();
 
   /* ---------------- sertifikalar (bu site üzerinden kazanılan) ---------------- */
   // Geçmiş etkinliğe katılım ve tamamlanan eğitim, dijital PDF sertifika olarak profilde görünür
@@ -848,7 +885,7 @@
 
   window.Core = {
     state, save, reset, mode, KEYS, buildWorkspace, allowedRoles, logo, wordmark, VIS_DESC, visibilityOf, canSeePrivate, $, $$, esc, setHTML, replaceHTML, appendHTML, lower, num, uid, initials, timeAgo, fmt, daysLeft,
-    ROLES, MANAGED, get BRAND_PAGE() { return brandPage(); }, isSponsorAccount, role, isManager, isAdmin, isBrand, isSite, siteAdmin, siteViewer, roleLabel, manageLabel, isAcademic, myAcademic, advises, deleteCommunity, canMessage, manages, canPostIn, safeUrl, PROMO_PACKS, liveAds, promoOf, promoPending, instructorOf, isInstructor, canCreateTraining, certsOf, certCode, sponsorScore, SOCIALS, SOCIAL_MAX, socialOf, socialErr, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, isPast, myRating, ratingStats, attendedEvent, canRate, tagLimit, userTags, myTags, checkTagLoad, sync,
+    ROLES, MANAGED, get BRAND_PAGE() { return brandPage(); }, isSponsorAccount, role, isManager, isAdmin, isBrand, isSite, siteAdmin, siteViewer, can, roleCan, commsFor, eventCan, eventMan, eventRole, fold, hashtags, TOPICS, interests, commKeys, eventKeys, postKeys, onTopic, forMe, tagStats, trends, words, roleLabel, manageLabel, isAcademic, myAcademic, advises, deleteCommunity, canMessage, manages, canPostIn, safeUrl, PROMO_PACKS, liveAds, promoOf, promoPending, instructorOf, isInstructor, canCreateTraining, certsOf, certCode, sponsorScore, SOCIALS, SOCIAL_MAX, socialOf, socialErr, FORM_FIELDS, canSeeResponses, needsApproval, myRequest, membersOnly, canJoinEvent, myNotifs, pendingPledges, canApproveSupport, isPast, myRating, ratingStats, attendedEvent, canRate, tagLimit, userTags, myTags, checkTagLoad, sync,
     U, C, P, E, N, me, entity, avatar, safePhoto, verified, icon, sceneSVG, media, readApps, writeApps
   };
   syncApps();

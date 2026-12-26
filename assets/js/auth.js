@@ -75,7 +75,7 @@
   if (mode === 'account' && session()) {
     api('me').then((res) => {
       if (res.ok && res.account) {
-        const may = (a) => (a && a.siteAdmin ? 2 : a && a.adminTag ? 1 : 0), was = may(auth && auth.account);
+        const may = (a) => (a && a.siteAdmin ? 2 : a ? (a.perms || []).join() + '|' + (a.tag || '') : 0), was = may(auth && auth.account);
         auth = { account: res.account }; writeAuth();
         if (was !== may(res.account) && window.App) window.App.render();   // yetki değişti: menü yenilensin
         return;

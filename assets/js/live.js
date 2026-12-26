@@ -69,7 +69,7 @@
   };
   F['ad-reject'] = (f) => { const note = f.note.value.trim(); if (note.length < 5) return toast('Kısa bir gerekçe yaz.', 'info'); act(f.dataset.id, 'no', { note }, { close: true, msg: 'Reklam yayında değil · sponsora bildirildi' }); };
   const promoTarget = (kind, id) => {
-    if (kind === 'event') { const e = E(id); return e && K.isAdmin() && K.canSeeResponses(e) && !K.isPast(e) ? e.title : ''; }
+    if (kind === 'event') { const e = E(id); return e && K.eventCan(e, 'promo') && !K.isPast(e) ? e.title : ''; }
     const l = find('listings', id); return l && l.page === K.BRAND_PAGE && l.deadline > Date.now() ? l.title : '';
   };
   A['promo-open'] = (el) => {
@@ -107,6 +107,14 @@
       foot: '<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>' });
   };
   F['page-edit'] = (f) => { const x = f.elements; if (x.name.value.trim().length < 2) return toast('Sayfa adını yaz.', 'info'); add('page', { name: x.name.value, category: x.category.value, city: x.city.value, desc: x.desc.value }, { close: true, msg: 'Sayfa güncellendi' }); };
+  /* Sayfanın paylaşımlarını düzenleyebilecekler (sponsor belirler) */
+  const editors = (body, msg) => act(K.BRAND_PAGE, 'editors', body, { msg });
+  F['page-editor'] = (f) => { const n = f.username.value.trim().replace(/^@/, ''); if (!n) return toast('Kullanıcı adını yaz.', 'info'); editors({ username: n }, 'Kişi görevlendirildi'); };
+  A['page-editor-del'] = (el) => editors({ remove: S.uidOf(el.dataset.id) }, 'Kişi çıkarıldı');
+  CH['page-comm'] = (el) => editors({ comm: el.checked }, el.checked ? 'Topluluk yöneticileri düzenleyebilir' : 'Topluluk yöneticilerinin izni kapatıldı');
+  /* Etkinlik ekibi */
+  F['ev-staff'] = (f) => { const n = f.username.value.trim().replace(/^@/, ''); if (!n) return toast('Kullanıcı adını yaz.', 'info'); run('staff', () => S.manage('event-staff', { event: f.dataset.id, username: n, role: f.role.value }), { msg: 'Ekibe eklendi' }); };
+  A['ev-staff-del'] = (el) => run('staff', () => S.manage('event-staff', { event: el.dataset.e, user: S.uidOf(el.dataset.id), role: '' }), { msg: 'Görev kaldırıldı' });
   CH['page-photo'] = (el) => {
     const slot = el.dataset.kind === 'cover' ? 'cover' : 'photo', file = photoFile(el); if (!file) return;
     toast('Fotoğraf yükleniyor…', 'info');
@@ -177,8 +185,8 @@
   /* ---------- eğitim ve e-dergi ---------- */
   A['training-new'] = () => {
     if (!K.canCreateTraining()) return;
-    const ac = (state.academics || []).find((a) => a.id === 'akme'), self = K.isAcademic() && ac && ac.personel, lead = K.isAdmin();
-    const comms = lead && !self ? K.MANAGED.map(C).filter(Boolean) : Object.values(state.communities);
+    const ac = (state.academics || []).find((a) => a.id === 'akme'), self = K.isAcademic() && ac && ac.personel, lead = K.commsFor('learn').length > 0;
+    const comms = lead && !self ? K.commsFor('learn').map(C).filter(Boolean) : Object.values(state.communities);
     const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
     const ins = K.isBrand() ? opt('p' + K.BRAND_PAGE.slice(1), P(K.BRAND_PAGE).name + ' (sayfan)')
       : (self ? opt('u' + ac.uid, ac.name + ' (sen)') : '') + (lead ? state.academics.filter((a) => a.id !== 'akme' && !a.former).map((a) => opt('u' + a.uid, a.name)).join('') + Object.values(state.pages).filter((p) => p.srv && !p.closed).map((p) => opt('p' + p.id.slice(1), p.name)).join('') : '');
@@ -294,7 +302,7 @@
   const tplBody = (form) => ({ fields: form.fields, questions: form.questions.map((q) => ({ label: q.label, type: q.type, options: (q.options || []).join(', '), required: !!q.required })) });
   const tplCheck = (name, raw) => { if (name.length < 2) { toast('Şablona bir ad ver.', 'info'); return null; } const r = X.cleanForm(raw); if (r.error) { toast(r.error, 'info'); return null; } if (!r.form.questions.length && !r.form.fields.length) { toast('Şablona en az bir soru ya da alan ekle.', 'info'); return null; } return tplBody(r.form); };
   A['cs-save-tpl'] = async () => {
-    const cs = X.cs; if (!cs || !K.MANAGED.includes(cs.target)) return toast('Şablonu kaydetmek için yönettiğin bir topluluk seç.', 'info');
+    const cs = X.cs; if (!cs || !K.roleCan(cs.target, 'event')) return toast('Şablonu kaydetmek için yönettiğin bir topluluk seç.', 'info');
     const name = String(cs.tplName || '').trim(), b = tplCheck(name, cs.ev.form); if (!b) return;
     const d = await S.itemSave('template', { community: cs.target, name, ...b });
     if (!d.ok) return say(d);
@@ -384,10 +392,12 @@
     if (type === 'dt') return `<div class="field">${lab}<div class="row" style="gap:8px"><input class="input" type="date" id="${id}" name="${name}" value="${dayOf(v)}" required><input class="input" type="time" name="${name}-time" value="${clockOf(v)}" aria-label="Saat" required></div></div>`;
     return `<div class="field">${lab}<input class="input" id="${id}" name="${name}" ${type === 'n' ? `type="number" inputmode="numeric" min="1" max="${opt}" value="${v}"` : type === 'd' ? `type="date" value="${dayOf(v)}" required` : `maxlength="${opt}" value="${esc(v)}"`}></div>`;
   }
+  // İçerik yetkisi paylaşımları, yapılacaklar yetkisi işleri kapsar; kalanı yalnızca site yöneticisinindir
+  const mayTouch = (k) => K.siteAdmin() || (k === 'tasks' ? K.can('task') : k === 'pages' ? K.can('sponsor') : ['needs', 'listings', 'trainings', 'projects', 'magazines', 'ratings'].includes(k) && K.can('content'));
   A['adm-edit'] = (el) => {
-    const hit = locate(el.dataset.id); if (!hit || !K.siteAdmin() || !EDIT[hit.k][1]) return;
+    const hit = locate(el.dataset.id); if (!hit || !mayTouch(hit.k) || !EDIT[hit.k][1]) return;
     openModal({ title: EDIT[hit.k][0] + ' düzenle', form: 'adm-edit', formAttrs: `data-id="${esc(hit.x.id)}"`,
-      body: `<div class="stack">${EDIT[hit.k][1].map((f) => editField(f, hit.x)).join('')}<p class="xs muted" style="margin:0">Site yöneticisi olarak düzenliyorsun. Sahibine bildirim gider ve denetim kaydına yazılır.</p></div>`,
+      body: `<div class="stack">${EDIT[hit.k][1].map((f) => editField(f, hit.x)).join('')}<p class="xs muted" style="margin:0">Site yönetimi adına düzenliyorsun. Sahibine bildirim gider ve denetim kaydına yazılır.</p></div>`,
       foot: '<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>' });
   };
   // Başkasının belgesi kişi sayfasıyla gelir; işlemden sonra o sayfa yeniden istenir
@@ -409,7 +419,7 @@
     run('edit:' + hit.x.id, () => S.itemEdit(hit.x.id, body), { close: true, msg: 'Değişiklikler kaydedildi', done: () => docsAgain(hit.k, hit.x) });
   };
   A['adm-del'] = (el) => {
-    const hit = locate(el.dataset.id); if (!hit || !K.siteAdmin()) return;
+    const hit = locate(el.dataset.id); if (!hit || !mayTouch(hit.k)) return;
     const what = EDIT[hit.k][0], name = hit.x.title || hit.x.name || hit.x.subject || hit.x.target || '', r = parseHash();
     const to = hit.k === 'projects' && r.name === 'proje' ? '#/projeler' : hit.k === 'magazines' && r.name === 'edergi' ? '#/edergi' : '';
     const extra = { needs: 'Gönderisi ve gelen destek kayıtları da silinir. ', projects: 'Proje grubu sohbeti de silinir. ', pledges: hit.x.status === 'approved' ? 'Onaylanan miktar ihtiyacın çubuğundan düşülür. ' : '' }[hit.k] || '';

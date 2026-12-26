@@ -37,11 +37,16 @@ public static class Items
     }
 
     // Bir istekte yetki için gerekenler
+    // İçerik yetkisinin kapsadığı kayıtlar (gönderi ve etkinlikler ayrıca Social.cs ve Events.cs'te)
+    private static readonly string[] Shared = { "need", "listing", "training", "project", "magazine", "rating", "tag", "template" };
     private sealed class Who
     {
-        public int Id, Page; public bool Admin; public Dictionary<string, string> Roles;
+        public int Id, Page; public bool Admin; public List<string> Perms; public Dictionary<string, string> Roles;
         public bool Staff(string c) { return c.Length > 0 && Roles.ContainsKey(c); }
-        public bool Leads(string c) { return c.Length > 0 && Teams.CanLead(Roles, c); }
+        public bool Can(string perm) { return Admin || Perms.Contains(perm); }
+        // Başkasının kaydını düzenleyip silebilir mi. Reklam, bağış, belge, şikâyet ve geri bildirim kayıtları yalnızca site yöneticisinindir.
+        public bool Moderates(string kind) { return Admin || (kind == "task" ? Can("task") : kind == "page" ? Can("sponsor") : Array.IndexOf(Shared, kind) >= 0 && Can("content")); }
+        public bool May(string c, string perm) { return Access.May(Roles, c, perm); }   // topluluk görevinin yetkisi
     }
 
     /* ---------- küçük yardımcılar ---------- */
@@ -283,7 +288,7 @@ public static class Items
     {
         Who w = new Who();
         w.Id = Api.RequireUser(ctx, conn);
-        w.Roles = Teams.RolesOf(conn, w.Id); w.Admin = Teams.IsAdminUser(conn, w.Id); w.Page = PageOf(conn, w.Id);
+        w.Roles = Teams.RolesOf(conn, w.Id); w.Admin = Teams.IsAdminUser(conn, w.Id); w.Perms = Teams.PermsOf(conn, w.Id); w.Page = PageOf(conn, w.Id);
         return w;
     }
 
@@ -291,9 +296,20 @@ public static class Items
        Her tür için yalnızca kişinin görebileceği kayıtlar seçilir. */
     public static void AddTo(Dictionary<string, object> r, SqlConnection conn, int me, Dictionary<string, string> roles, HashSet<int> ids)
     {
-        bool admin = Teams.IsAdminUser(conn, me), viewer = admin || Teams.IsViewer(conn, me);   // viewer: admin etiketi, yalnızca görür
+        bool admin = Teams.IsAdminUser(conn, me), viewer = admin || Teams.IsViewer(conn, me);   // viewer: admin etiketi, görür
         int page = PageOf(conn, me);
         List<string> mine = new List<string>(roles.Keys);
+        // Sponsor izin verdiyse, desteklediği topluluğun danışmanı ve lideri sayfanın paylaşımlarını düzenleyebilir
+        HashSet<int> backers = new HashSet<int>();
+        List<string> led = Led(roles);
+        if (led.Count > 0)
+            using (SqlCommand cmd = new SqlCommand())
+            {
+                cmd.Connection = conn;
+                cmd.CommandText = "SELECT DISTINCT OwnerId FROM dbo.Items WHERE Kind = 'pledge' AND Status = 'approved' AND Community IN (" + Teams.InList(cmd, "c", led, 40) + ")";
+                using (SqlDataReader rd = cmd.ExecuteReader()) while (rd.Read()) backers.Add(rd.GetInt32(0));
+            }
+        bool seesMsgs = admin || Teams.Can(conn, me, "messages");
         Dictionary<int, Dictionary<string, object>> byId = new Dictionary<int, Dictionary<string, object>>();
         List<object> list = new List<object>();
         using (SqlCommand cmd = new SqlCommand())
@@ -323,8 +339,10 @@ public static class Items
                     Item x = Read(rd);
                     Dictionary<string, object> o = new Dictionary<string, object>();
                     int owner = x.Owner;
-                    // Bildirilen özel mesajları admin etiketi görmez; yalnızca site yöneticisi
-                    if (x.Kind == "report" && viewer && !admin && x.Owner != me && x.Data.ContainsKey("message")) continue;
+                    // Bildirilen özel mesajları yalnızca site yöneticisi ve buna ayrıca yetkili olan görür
+                    if (x.Kind == "report" && x.Owner != me && x.Data.ContainsKey("message") && !seesMsgs) continue;
+                    // Topluluk görevlisi şikâyetleri, formda bu yetkisi varsa görür
+                    if (x.Kind == "report" && x.Owner != me && !viewer && !Access.May(roles, x.Community, "report")) continue;
                     // Şikâyet edeni yalnızca site yöneticisi görür
                     if (x.Kind == "report" && !admin && x.Owner != me) owner = 0;
                     o["id"] = x.Id; o["kind"] = x.Kind; o["owner"] = owner; o["community"] = x.Community; o["ref"] = x.Ref; o["status"] = x.Status;
@@ -332,6 +350,16 @@ public static class Items
                     if (x.Kind == "ad" && (x.Owner == me || viewer)) { o["views"] = rd.GetInt32(10); o["clicks"] = rd.GetInt32(11); }
                     foreach (string k in new string[] { "photo", "cover", "shot", "key", "file" })
                         if (x.Data.ContainsKey(k)) x.Data[k] = People.Src(S(x.Data, k));
+                    if (x.Kind == "page")
+                    {
+                        List<int> eds = Editors(x);
+                        if (x.Owner == me) { foreach (int id in eds) ids.Add(id); x.Data["editors"] = eds; }
+                        else
+                        {
+                            x.Data["canEdit"] = eds.Contains(me) || (CommEdit(x) && backers.Contains(x.Owner));
+                            x.Data.Remove("editors"); x.Data.Remove("commEdit");
+                        }
+                    }
                     if (x.Kind == "task")
                     {
                         List<object> shots = new List<object>();
@@ -429,16 +457,16 @@ public static class Items
 
     private static void Sponsor(Who w) { if (w.Page == 0) throw No("Bu işlem yalnızca sponsor hesaplarına açık."); }
 
-    private static string Lead(Who w, Dictionary<string, object> d)
+    private static string Lead(Who w, Dictionary<string, object> d, string perm)
     {
         string c = Social.CommunityOf(d);
-        if (!w.Leads(c)) throw No("Bunu yalnızca topluluğun lideri ya da danışmanı yapabilir.");
+        if (!w.May(c, perm)) throw No("Topluluktaki görevinin buna yetkisi yok.");
         return c;
     }
 
     private static void SaveNeed(SqlConnection conn, Who w, Dictionary<string, object> d)
     {
-        string c = Lead(w, d);
+        string c = Lead(w, d, "need");
         Dictionary<string, object> x = New();
         x["title"] = Text(d, "title", 3, 80, "İhtiyaç başlığı", false); x["category"] = Text(d, "category", 1, 30, "Tür", false);
         string desc = Text(d, "desc", 0, 500, "Açıklama", true);
@@ -512,7 +540,7 @@ public static class Items
         if (type == "event")
         {
             Social.EventInfo e = EventStore.Get(conn, target);
-            foreach (string k in e.Communities) if (w.Leads(k)) { c = k; break; }
+            foreach (string k in e.Communities) if (w.May(k, "promo")) { c = k; break; }
             if (c.Length == 0) throw No("Etkinliği yalnızca düzenleyen topluluğun lideri öne çıkarabilir.");
             if (e.Start.HasValue && e.Start.Value < DateTime.UtcNow) throw Conflict("Geçmiş etkinlik öne çıkarılamaz.");
         }
@@ -566,7 +594,7 @@ public static class Items
             if (a == null || a.EduKind != "personel") throw Bad("Geçerli bir eğitmen seç.");
             ins = "u" + id; notify = id;
         }
-        if (!w.Leads(c) && !self) throw No("Eğitimi topluluğun lideri, akademisyen ya da sponsor açabilir.");
+        if (!w.May(c, "learn") && !self) throw No("Eğitimi topluluğun lideri, akademisyen ya da sponsor açabilir.");
         Dictionary<string, object> x = New();
         x["title"] = Text(d, "title", 4, 80, "Eğitim adı", false); x["desc"] = Text(d, "desc", 15, 400, "Açıklama", true);
         x["hours"] = Num(d, "hours", 1, 40, "Süre"); x["seats"] = Num(d, "seats", 1, 1000, "Kontenjan"); x["start"] = Api.Ms(When(d, "start", 366, "Tarih"));
@@ -585,7 +613,7 @@ public static class Items
 
     private static void SaveMagazine(SqlConnection conn, Who w, Dictionary<string, object> d)
     {
-        string c = Lead(w, d);
+        string c = Lead(w, d, "learn");
         List<string> evs = new List<string>();
         foreach (object o in Seq(d, "events"))
         {
@@ -609,11 +637,11 @@ public static class Items
         if (Api.Str(d, "id").Length > 0)
         {
             Item t = Need(conn, d, "tag");
-            if (!w.Leads(t.Community)) throw No("Etiketi yalnızca topluluğun lideri değiştirebilir.");
+            if (!w.May(t.Community, "tags")) throw No("Etiketi yalnızca topluluğun lideri değiştirebilir.");
             t.Data["color"] = color; Put(conn, t);
             return;
         }
-        string c = Lead(w, d), name = Text(d, "name", 2, 24, "Etiket adı", false), low = name.ToLower(new CultureInfo("tr-TR"));
+        string c = Lead(w, d, "tags"), name = Text(d, "name", 2, 24, "Etiket adı", false), low = name.ToLower(new CultureInfo("tr-TR"));
         if (Count(conn, "Ref = @a", w.Id, "tag", Key(low), "") > 0) throw Conflict("Bu adla bir etiket zaten var.");
         if (Count(conn, "Community = @a", w.Id, "tag", c, "") >= 40) throw Conflict("Bir toplulukta en fazla 40 etiket olabilir.");
         Dictionary<string, object> x = New();
@@ -634,7 +662,7 @@ public static class Items
     {
         Item old = Api.Str(d, "id").Length > 0 ? Need(conn, d, "template") : null;
         string c = old != null ? old.Community : Social.CommunityOf(d);
-        if (!w.Staff(c)) throw No("Şablonları yalnızca topluluğun yetkilileri kaydedebilir.");
+        if (!w.May(c, "event")) throw No("Şablonları yalnızca topluluğun yetkilileri kaydedebilir.");
         Dictionary<string, object> x = New();
         x["name"] = Text(d, "name", 2, 60, "Şablon adı", false);
         List<string> fields = new List<string>();
@@ -755,12 +783,12 @@ public static class Items
     private static void SaveComm(SqlConnection conn, Who w, Dictionary<string, object> d)
     {
         string c = Social.CommunityOf(d);
-        if (!w.Staff(c)) throw No("Topluluk ayarlarını yalnızca yetkililer değiştirebilir.");
+        if (!w.Staff(c) || ((d.ContainsKey("photo") || d.ContainsKey("cover")) && !w.May(c, "profile"))) throw No("Topluluğun görünümünü değiştirme yetkin yok.");
         Item x = First(conn, "comm", 0, c, null);
         if (x == null) x = Get(conn, Add(conn, null, "comm", 0, c, "", "", New(), null));
         if (d.ContainsKey("memberPosts"))
         {
-            if (!w.Leads(c)) throw No("Bu ayarı yalnızca topluluğun lideri değiştirebilir.");
+            if (!w.May(c, "posting")) throw No("Bu ayarı yalnızca topluluğun lideri değiştirebilir.");
             x.Data["memberPosts"] = Api.Bool(d, "memberPosts");
             Log(conn, w.Id, c, "Üye paylaşımı " + (Api.Bool(d, "memberPosts") ? "açıldı" : "kapatıldı"));
         }
@@ -771,7 +799,7 @@ public static class Items
 
     private static void SaveSite(SqlConnection conn, Who w, Dictionary<string, object> d)
     {
-        if (!w.Admin) throw No("Bu sayfaları yalnızca site yöneticisi düzenler.");
+        if (!w.Can("pages")) throw No("Bu sayfaları düzenleme yetkin yok.");
         Item x = First(conn, "site", 0, null, null);
         if (x == null) x = Get(conn, Add(conn, null, "site", w.Id, "", "", "", New(), null));
         if (d.ContainsKey("about"))
@@ -811,7 +839,7 @@ public static class Items
 
     private static void SaveTask(SqlConnection conn, Who w, Dictionary<string, object> d)
     {
-        if (!w.Admin) throw No("Yapılacaklar listesi yalnızca site yöneticilerine açık.");
+        if (!w.Can("task")) throw No("Yapılacaklar listesini değiştirme yetkin yok.");
         Item x = Api.Str(d, "id").Length > 0 ? Need(conn, d, "task") : null;
         string title = Text(d, "title", 2, 120, "Yapılacak iş", false), note = Text(d, "note", 0, 1000, "Not", true);
         List<string> old = x == null ? new List<string>() : Photos(x), keys = new List<string>();
@@ -839,7 +867,7 @@ public static class Items
 
     private static void ActTask(SqlConnection conn, Who w, Item x, string act)
     {
-        if (!w.Admin) throw No("Yapılacaklar listesi yalnızca site yöneticilerine açık.");
+        if (!w.Can("task")) throw No("Yapılacaklar listesini değiştirme yetkin yok.");
         if (act != "done" && act != "open") throw Bad("Geçersiz istek.");
         if (x.Status == act) return;
         x.Status = act;
@@ -876,10 +904,11 @@ public static class Items
     public static object AdminEdit(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
         Who w = Me(ctx, conn);
-        if (!w.Admin) throw No("Bunu yalnızca site yöneticisi düzenleyebilir.");
+        if (!w.Can("content") && !w.Can("sponsor")) throw No("Bunu yalnızca site yöneticisi düzenleyebilir.");
         Db.Held(conn, Gate, delegate
         {
             Item x = Need(conn, d, null);
+            if (!w.Moderates(x.Kind)) throw No("Bunu yalnızca site yöneticisi düzenleyebilir.");
             Dictionary<string, object> v = x.Data;
             switch (x.Kind)
             {
@@ -946,7 +975,7 @@ public static class Items
     {
         string label = LabelOf(x), name = KindNames[x.Kind];
         if (label.Length > 80) label = label.Substring(0, 80) + "…";
-        Log(conn, w.Id, x.Community, name + " site yöneticisi tarafından " + done + (label.Length > 0 ? ": " + label : ""));
+        Log(conn, w.Id, x.Community, name + " site yönetimi tarafından " + done + (label.Length > 0 ? ": " + label : ""));
         // Şikâyet, geri bildirim ve yapılacak iş kaydı silinince gönderene bildirim gitmez
         if (x.Owner != w.Id && x.Kind != "report" && x.Kind != "feedback" && x.Kind != "task")
             People.Notice(conn, x.Owner, "community", "Site yönetimi bir içeriğini " + did + ": " + name + (label.Length > 0 ? " · " + label : ""), "#/bildirimler", 0, "");
@@ -988,7 +1017,7 @@ public static class Items
         string title = S(need.Data, "title");
         if (act == "rate")
         {
-            if (!w.Staff(x.Community)) throw No("Sponsoru yalnızca topluluğun yetkilileri puanlar.");
+            if (!w.May(x.Community, "rate")) throw No("Sponsoru yalnızca topluluğun yetkilileri puanlar.");
             if (x.Status != "approved" || x.Data.ContainsKey("rating")) throw Conflict("Bu destek puanlanamaz ya da zaten puanlandı.");
             Dictionary<string, object> r = New();
             r["stars"] = Num(d, "stars", 1, 5, "Puan"); r["text"] = Text(d, "text", 0, 300, "Yorum", true); r["ts"] = Api.Ms(DateTime.UtcNow);
@@ -997,7 +1026,7 @@ public static class Items
             People.Notice(conn, x.Owner, "sponsor", "desteğini " + r["stars"] + " yıldızla puanladı: “" + title + "”", "#/sayfa/i" + I(x.Data, "page") + "?tab=hakkinda", 0, x.Community);
             return;
         }
-        if (!w.Leads(x.Community)) throw No("Destekleri topluluğun lideri onaylar.");
+        if (!w.May(x.Community, "need")) throw No("Destekleri topluluğun lideri onaylar.");
         if (x.Status != "pending") throw Conflict("Bu destek zaten sonuçlanmış.");
         bool ok = act == "ok";
         x.Data["decided"] = Api.Ms(DateTime.UtcNow);
@@ -1043,7 +1072,7 @@ public static class Items
             Put(conn, x);
             return;
         }
-        if (!w.Admin) throw No("Reklamları site yöneticisi onaylar.");
+        if (!w.Can("ads")) throw No("Reklamları site yöneticisi onaylar.");
         if (act == "ok")
         {
             if (x.Status != "review") throw Conflict("Bu reklam onay beklemiyor.");
@@ -1062,7 +1091,7 @@ public static class Items
 
     private static void ActPromo(SqlConnection conn, Who w, Item x, string act)
     {
-        if (!w.Admin) throw No("Öne çıkarmaları site yöneticisi onaylar.");
+        if (!w.Can("ads")) throw No("Öne çıkarmaları site yöneticisi onaylar.");
         bool ok = act == "ok";
         if (ok ? x.Status != "review" : x.Status != "review" && x.Status != "live") throw Conflict("Bu talep zaten sonuçlanmış.");
         x.Status = ok ? "live" : "rejected"; x.Ends = ok ? DateTime.UtcNow.AddDays(I(x.Data, "days")) : (DateTime?)null; x.Data["decided"] = Api.Ms(DateTime.UtcNow);
@@ -1071,10 +1100,65 @@ public static class Items
         People.Notice(conn, x.Owner, ev ? "event" : "sponsor", "Öne çıkarma talebin " + (ok ? "onaylandı" : "onaylanmadı") + ": " + S(x.Data, "title") + (ok ? " · " + I(x.Data, "days") + " gün" : ""), ev ? "#/etkinlik/" + x.Ref : "#/ilanlar?tab=benim", 0, "");
     }
 
+    /* Sayfanın paylaşımlarını kimler düzenler: sponsor belirler (sayfanın "editors" ve "commEdit" alanları) */
+    private const int MaxEditors = 10;
+    private static List<string> Led(Dictionary<string, string> roles)
+    {
+        List<string> l = new List<string>();
+        foreach (KeyValuePair<string, string> kv in roles) if (kv.Value != "moderator") l.Add(kv.Key);
+        return l;
+    }
+    private static List<int> Editors(Item x) { List<int> l = new List<int>(); foreach (object o in Seq(x.Data, "editors")) if (o is int) l.Add((int)o); return l; }
+    private static bool CommEdit(Item x) { object v; return x.Data.TryGetValue("commEdit", out v) && v is bool && (bool)v; }
+
+    // me, owner'ın sayfasının paylaşımlarını düzenleyebilir mi (sahibi sayılmaz)
+    public static bool PageEditor(SqlConnection conn, int me, int owner)
+    {
+        Item x = First(conn, "page", owner, null, null);
+        if (x == null || x.Status != "active") return false;
+        if (Editors(x).Contains(me)) return true;
+        List<string> led = CommEdit(x) ? Led(Teams.RolesOf(conn, me)) : new List<string>();
+        if (led.Count == 0) return false;
+        using (SqlCommand cmd = new SqlCommand())
+        {
+            cmd.Connection = conn;
+            cmd.CommandText = "SELECT COUNT(*) FROM dbo.Items WHERE Kind = 'pledge' AND Status = 'approved' AND OwnerId = @o AND Community IN (" + Teams.InList(cmd, "c", led, 40) + ")";
+            cmd.Parameters.AddWithValue("@o", owner);
+            return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+        }
+    }
+
+    private static void SetEditors(SqlConnection conn, Who w, Item x, Dictionary<string, object> d)
+    {
+        if (x.Owner != w.Id) throw No("Bunu yalnızca sayfanın sahibi değiştirebilir.");
+        List<int> l = Editors(x);
+        int told = 0;
+        if (d.ContainsKey("comm")) x.Data["commEdit"] = Api.Bool(d, "comm");
+        else if (d.ContainsKey("remove")) l.Remove(I(d, "remove"));
+        else
+        {
+            using (SqlCommand cmd = new SqlCommand("SELECT Id FROM dbo.Users WHERE Username = @n", conn))
+            {
+                cmd.Parameters.Add("@n", SqlDbType.NVarChar, 40).Value = Api.Clean(Api.Str(d, "username"), 40).TrimStart('@');
+                object v = cmd.ExecuteScalar();
+                if (v == null) throw new ApiException(404, Api.Err("Bu kullanıcı adıyla üye bulunamadı."));
+                told = (int)v;
+            }
+            if (told == w.Id) throw Bad("Sayfanın sahibi zaten sensin.");
+            if (l.Contains(told)) throw Conflict("Bu kişi zaten listede.");
+            if (l.Count >= MaxEditors) throw Conflict("En fazla " + MaxEditors + " kişi görevlendirebilirsin.");
+            l.Add(told);
+        }
+        x.Data["editors"] = l;
+        Put(conn, x);
+        if (told > 0) People.Notice(conn, told, "sponsor", "seni sayfasının paylaşımlarını düzenlemekle görevlendirdi.", "#/sayfa/i" + x.Id, w.Id, "");
+    }
+
     private static void ActPage(SqlConnection conn, Who w, Item x, string act, Dictionary<string, object> d)
     {
+        if (act == "editors") { SetEditors(conn, w, x, d); return; }
         if (act == "follow") { if (x.Status == "active") Link(conn, x.Id, w.Id, "follow", Api.Bool(d, "on")); return; }
-        if (!w.Admin) throw No("Sponsor sayfalarını site yöneticisi yönetir.");
+        if (!w.Can("sponsor")) throw No("Sponsor sayfalarını site yöneticisi yönetir.");
         if (act != "open" && act != "close") throw Bad("Geçersiz istek.");
         x.Status = act == "open" ? "active" : "closed"; Put(conn, x);
         if (act == "close")
@@ -1140,7 +1224,7 @@ public static class Items
         if (act != "assign") throw Bad("Geçersiz istek.");
         int user = Teams.UserOf(d);
         bool on = Api.Bool(d, "on");
-        if (!w.Leads(x.Community)) throw No("Etiketleri topluluğun lideri atar.");
+        if (!w.May(x.Community, "tags")) throw No("Etiketleri topluluğun lideri atar.");
         if (on && !Social.IsMember(conn, user, x.Community)) throw Conflict("Etiket yalnızca topluluğun üyesine atanabilir.");
         if (on)
             using (SqlCommand cmd = new SqlCommand("SELECT COUNT(*) FROM dbo.ItemLinks l JOIN dbo.Items i ON i.Id = l.ItemId WHERE l.UserId = @u AND l.Kind = 'member' AND i.Kind = 'tag'", conn))
@@ -1153,15 +1237,17 @@ public static class Items
 
     private static void ActReport(SqlConnection conn, Who w, Item x, string act)
     {
-        if (!w.Admin && !w.Staff(x.Community)) throw No("Şikâyetleri topluluğun yetkilileri inceler.");
+        // Bildirilen özel mesaj ayrı bir yetkidir (messages); kimse kendisi hakkındaki şikâyeti site yetkisiyle kapatamaz
+        bool site = w.Admin || (w.Can(x.Data.ContainsKey("message") ? "messages" : "report") && I(x.Data, "user") != w.Id);
+        if (!site && !w.May(x.Community, "report")) throw No("Şikâyetleri topluluğun yetkilileri inceler.");
         if (Array.IndexOf(Verdicts, act) < 0) throw Bad("Geçersiz karar.");
         // Durum sütunu ASCII ve kısa: karar metni Data'da
         x.Status = "done"; x.Data["verdict"] = act;
-        // Site yöneticisi "Kaldır" derse şikâyet edilen gönderi ya da mesaj da silinir
-        if (w.Admin && act == "Kaldırıldı")
+        // Site yönetimi "Kaldır" derse şikâyet edilen gönderi ya da mesaj da silinir
+        if (site && act == "Kaldırıldı")
         {
             object m;
-            if (I(x.Data, "post") > 0) { try { Social.RemovePost(conn, w.Id, I(x.Data, "post")); } catch (ApiException ex) { if (ex.Status != 404) throw; } }
+            if (I(x.Data, "post") > 0) { try { Social.RemovePost(conn, w.Id, I(x.Data, "post"), true); } catch (ApiException ex) { if (ex.Status != 404) throw; } }
             else if (x.Data.TryGetValue("msg", out m) && m != null)
             {
                 Chat.Remove(conn, Convert.ToInt64(m, CultureInfo.InvariantCulture));
@@ -1177,7 +1263,7 @@ public static class Items
 
     private static void ActFeedback(SqlConnection conn, Who w, Item x, Dictionary<string, object> d)
     {
-        if (!w.Admin) throw No("Geri bildirimleri site yöneticisi yanıtlar.");
+        if (!w.Can("feedback")) throw No("Geri bildirimleri site yöneticisi yanıtlar.");
         string reply = Text(d, "reply", 0, 1500, "Yanıt", true);
         bool isNew = reply.Length > 0 && reply != S(x.Data, "reply");
         x.Status = Pick(d, "status", FeedbackStates); x.Data["reply"] = reply; Put(conn, x);
@@ -1194,8 +1280,8 @@ public static class Items
             bool ok;
             switch (x.Kind)
             {
-                case "need": case "tag": case "magazine": case "training": ok = w.Leads(x.Community) || (x.Kind == "training" && x.Owner == w.Id); break;
-                case "template": ok = w.Staff(x.Community); break;
+                case "need": case "tag": case "magazine": case "training": ok = w.May(x.Community, x.Kind == "need" ? "need" : x.Kind == "tag" ? "tags" : "learn") || (x.Kind == "training" && x.Owner == w.Id); break;
+                case "template": ok = w.May(x.Community, "event"); break;
                 case "listing": ok = x.Owner == w.Id || w.Admin; break;
                 case "project": ok = x.Owner == w.Id || w.Admin; break;
                 case "ad": ok = x.Owner == w.Id && x.Status != "review"; break;
@@ -1203,9 +1289,9 @@ public static class Items
                 case "doc": ok = x.Owner == w.Id; break;
                 default: ok = false; break;
             }
-            // Site yöneticisi paylaşılan her kaydı silebilir; denetim kayıtları, sayfa ve site ayarları silinmez
-            bool byAdmin = w.Admin && x.Owner != w.Id && KindNames.ContainsKey(x.Kind) && x.Kind != "page";
-            ok = ok || byAdmin || (w.Admin && (x.Kind == "task" || x.Kind == "report" || x.Kind == "feedback" || x.Kind == "rating" || x.Kind == "promo"));
+            // Site yöneticisi paylaşılan her kaydı, yetkili kendi alanındakini silebilir; denetim kayıtları, sayfa ve site ayarları silinmez
+            bool byAdmin = w.Moderates(x.Kind) && x.Owner != w.Id && KindNames.ContainsKey(x.Kind) && x.Kind != "page";
+            ok = ok || byAdmin || (x.Kind == "task" && w.Can("task")) || (w.Admin && (x.Kind == "report" || x.Kind == "feedback" || x.Kind == "rating" || x.Kind == "promo"));
             if (!ok) throw No("Bunu silemezsin.");
             // Onaylanmış destek silinince karşılanan miktardan da düşülür
             Item need = x.Kind == "pledge" && x.Status == "approved" ? Get(conn, IdOf(x.Ref)) : null;
@@ -1259,7 +1345,7 @@ public static class Items
     public static object SponsorAdd(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
         Who w = Me(ctx, conn);
-        if (!w.Admin) throw No("Sponsor hesabını yalnızca site yöneticisi açar.");
+        if (!w.Can("sponsor")) throw No("Sponsor hesabını yalnızca site yöneticisi açar.");
         Guard.Limit("sponsor:" + w.Id, 30, 3600);
         string email = Api.Str(d, "email").Trim().ToLowerInvariant();
         if (email.Length > 254 || !Regex.IsMatch(email, @"\A[a-z0-9._%+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+\z")) throw Bad("Geçerli bir e-posta yaz.");

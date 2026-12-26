@@ -1,9 +1,10 @@
 ﻿// Ustaworld · site yöneticisi paneli (#/yonetici): genel durum, üye listesi, üye bilgisi ve silme, topluluk ve sponsor istatistikleri, danışman atama
-// Her işlemde yetki yeniden denetlenir (Teams.IsAdminUser): web.config "SiteAdmins" e-postaları değişiklik yapabilir; admin etiketliler (dbo.SiteAdmins) yalnızca okur (Teams.IsViewer).
+// Her işlemde yetki yeniden denetlenir (Teams.IsAdminUser): web.config "SiteAdmins" e-postaları değişiklik yapabilir; tag ya da yetki verilenler (dbo.SiteAdmins) okur (Teams.IsViewer) ve yetkilerini kullanır (Teams.Can).
 using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
+using System.Text.RegularExpressions;
 using System.Web;
 
 public static class Admin
@@ -14,6 +15,15 @@ public static class Admin
     {
         int me = Api.RequireUser(ctx, conn);
         if (!Teams.IsAdminUser(conn, me)) throw new ApiException(403, Api.Err("Bu alan yalnızca site yöneticisine açık."));
+        return me;
+    }
+
+    // Site yöneticisi (boss) ya da bu yetkisi olan
+    private static int Need(HttpContext ctx, SqlConnection conn, string perm, out bool boss)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        boss = Teams.IsAdminUser(conn, me);
+        if (!boss && !Teams.Can(conn, me, perm)) throw new ApiException(403, Api.Err("Buna yetkin yok."));
         return me;
     }
 
@@ -30,6 +40,28 @@ public static class Admin
     {
         Look(ctx, conn);
         return Summary(conn);
+    }
+
+    // Yetkiler sekmesi: site yöneticileri ve yetki verilen hesaplar
+    private static List<object> Staff(SqlConnection conn)
+    {
+        List<object> list = new List<object>();
+        HashSet<int> admins = Teams.AdminIds(conn);
+        using (SqlCommand cmd = new SqlCommand("SELECT u.Id, u.Name, u.Username, u.Email, u.EmailVerified, s.Perms, s.Tag FROM dbo.Users u LEFT JOIN dbo.SiteAdmins s ON s.UserId = u.Id " +
+            "WHERE s.UserId IS NOT NULL" + (admins.Count > 0 ? " OR u.Id IN (" + string.Join(",", admins) + ")" : "") + " ORDER BY u.Name", conn))
+        using (SqlDataReader rd = cmd.ExecuteReader())
+            while (rd.Read())
+            {
+                bool admin = admins.Contains(rd.GetInt32(0));
+                if (!admin && !rd.GetBoolean(4)) continue;   // e-postası doğrulanmamış hesabın yetkisi geçmez
+                Dictionary<string, object> a = new Dictionary<string, object>();
+                a["id"] = rd.GetInt32(0); a["name"] = rd.GetString(1); a["username"] = rd.GetString(2); a["email"] = rd.GetString(3); a["admin"] = admin;
+                a["perms"] = admin ? new List<string>() : Access.Effective(rd.GetString(6), rd.GetString(5));
+                a["extra"] = admin ? new List<string>() : Teams.SplitPerms(rd.GetString(5));
+                a["tag"] = admin ? "" : rd.GetString(6);
+                list.Add(a);
+            }
+        return list;
     }
 
     private static Dictionary<string, object> Summary(SqlConnection conn)
@@ -62,9 +94,63 @@ public static class Admin
                 a["community"] = rd.GetString(0); a["id"] = rd.GetInt32(1); a["name"] = rd.GetString(2); a["email"] = rd.GetString(3);
                 advisors.Add(a);
             }
-        r["ok"] = true; r["counts"] = n; r["advisors"] = advisors;
+        r["ok"] = true; r["counts"] = n; r["advisors"] = advisors; r["staff"] = Staff(conn); r["access"] = Access.State(conn);
         r["mail"] = Mail.Configured; r["mailErrors"] = Mail.LastErrors(5); r["photos"] = R2.Configured;
         return r;
+    }
+
+    // "Yüklenen dosya" kartının dökümü: türe göre yalnızca sayı ve boyut döner; dosyanın adresi, sahibi ya da içeriği dönmez.
+    // Toplam, Summary'deki photos ve photoBytes ile aynı kümedir (DeletedAt IS NULL).
+    public static object Files(HttpContext ctx, SqlConnection conn)
+    {
+        Look(ctx, conn);
+        Dictionary<string, long[]> sums = new Dictionary<string, long[]>();
+        Dictionary<string, long> rest = new Dictionary<string, long>();   // Items içinde aranacak dosyalar
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT CASE WHEN u.PostId IS NULL THEN 'idle' WHEN u.PostId = " + Uploads.OfCommunity + " THEN 'community' " +
+            "WHEN u.PostId > 0 AND u.ObjectKey LIKE '%.mp4' THEN 'video' WHEN u.PostId > 0 THEN 'post' WHEN u.PostId <> " + Uploads.OfUser + " THEN 'event' " +
+            "WHEN EXISTS (SELECT 1 FROM dbo.Prefs p WHERE p.UserId = u.UserId AND u.ObjectKey IN (p.Photo, p.Cover)) THEN 'profile' " +
+            "WHEN EXISTS (SELECT 1 FROM dbo.Messages m WHERE m.UserId = u.UserId AND m.FileKey = u.ObjectKey) THEN 'message' ELSE '' END, u.ObjectKey, u.Size " +
+            "FROM dbo.Uploads u WHERE u.DeletedAt IS NULL", conn))
+        using (SqlDataReader rd = cmd.ExecuteReader())
+            while (rd.Read())
+            {
+                if (rd.GetString(0).Length == 0) rest[rd.GetString(1)] = rd.GetInt64(2);
+                else Tally(sums, rd.GetString(0), rd.GetInt64(2));
+            }
+        if (rest.Count > 0)
+        {
+            using (SqlCommand cmd = new SqlCommand("SELECT Kind, Data FROM dbo.Items WHERE Kind IN ('page', 'task', 'doc', 'report') AND Data LIKE '%p/%'", conn))
+            using (SqlDataReader rd = cmd.ExecuteReader())
+                while (rd.Read())
+                    foreach (Match m in RxFile.Matches(rd.GetString(1).Replace("\\/", "/")))
+                    {
+                        long size;
+                        if (!rest.TryGetValue(m.Value, out size)) continue;
+                        rest.Remove(m.Value);
+                        Tally(sums, rd.GetString(0), size);
+                    }
+            foreach (long size in rest.Values) Tally(sums, "other", size);
+        }
+        List<object> list = new List<object>();
+        foreach (KeyValuePair<string, long[]> s in sums)
+        {
+            Dictionary<string, object> x = new Dictionary<string, object>();
+            x["kind"] = s.Key; x["count"] = s.Value[0]; x["bytes"] = s.Value[1];
+            list.Add(x);
+        }
+        Dictionary<string, object> r = new Dictionary<string, object>();
+        r["ok"] = true; r["files"] = list; r["limit"] = Uploads.StorageLimit;
+        return r;
+    }
+
+    private static readonly Regex RxFile = new Regex(@"p/[0-9]{1,10}/[0-9]{6}/[A-Za-z0-9_-]{43}\.[a-z0-9]{3,4}");
+
+    private static void Tally(Dictionary<string, long[]> sums, string kind, long size)
+    {
+        long[] v;
+        if (!sums.TryGetValue(kind, out v)) sums[kind] = v = new long[2];
+        v[0]++; v[1] += size;
     }
 
     public static object Users(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
@@ -75,7 +161,7 @@ public static class Admin
         if (!int.TryParse(Api.Str(d, "page"), out page) || page < 0 || page > 10000) page = 0;
         string like = "%" + q.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
         List<object> list = new List<object>();
-        HashSet<int> granted = Teams.Tagged(conn);
+        Dictionary<int, string> granted = Teams.TagNames(conn);
         int total;
         using (SqlCommand cmd = new SqlCommand(
             "SELECT COUNT(*) FROM dbo.Users u WHERE " + Match + "; " +
@@ -96,7 +182,8 @@ public static class Admin
                     u["dept"] = rd.GetString(4); u["studentNo"] = rd.GetString(5); u["kind"] = rd.GetString(6); u["verified"] = rd.GetBoolean(7);
                     u["created"] = Api.Ms(rd.GetDateTime(8)); u["last"] = rd.IsDBNull(9) ? 0 : Api.Ms(rd.GetDateTime(9));
                     u["admin"] = rd.GetBoolean(7) && Teams.IsSiteAdmin(rd.GetString(3));
-                    u["tag"] = !(bool)u["admin"] && granted.Contains(rd.GetInt32(0));
+                    u["tag"] = !(bool)u["admin"] && granted.ContainsKey(rd.GetInt32(0));
+                    u["tagName"] = (bool)u["tag"] ? granted[rd.GetInt32(0)] : "";
                     list.Add(u);
                 }
             }
@@ -118,11 +205,12 @@ public static class Admin
     // Üyenin bilgi kartı: hesap bilgileri, toplulukları, görevleri ve içerik sayıları
     public static object UserInfo(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        bool tagged = Look(ctx, conn);
+        bool hide = Look(ctx, conn) && !Teams.Can(conn, Api.RequireUser(ctx, conn), "private");
         Accounts.User u = Member(conn, d);
         Dictionary<string, object> p = Accounts.Public(u);
         p.Remove("algo"); p["id"] = u.Id;
-        if (tagged) { p["phone"] = ""; p["note"] = ""; }   // telefon ve kayıt notunu yalnızca site yöneticisi görür
+        if (hide) { p["phone"] = ""; p["note"] = ""; }   // telefon ve kayıt notu ayrı bir yetkidir
+        p["tagId"] = u.Tag; p["extra"] = Teams.SplitPerms(u.Perms); p["granted"] = Accounts.IsTagged(u);
         List<object> comms = new List<object>();
         Dictionary<string, object> n = new Dictionary<string, object>();
         using (SqlCommand cmd = new SqlCommand(
@@ -150,7 +238,7 @@ public static class Admin
             cmd.Parameters.AddWithValue("@u", u.Id);
             using (SqlDataReader rd = cmd.ExecuteReader()) if (rd.Read()) { p["bio"] = rd.GetString(0); p["photo"] = People.Src(rd.GetString(1)); p["cover"] = People.Src(rd.GetString(2)); }
         }
-        p["communities"] = comms; p["roles"] = Teams.RolesOf(conn, u.Id); p["counts"] = n;
+        p["communities"] = comms; p["roles"] = Teams.Shown(Teams.RolesOf(conn, u.Id)); p["counts"] = n;
         Dictionary<string, object> r = new Dictionary<string, object>();
         r["ok"] = true; r["user"] = p;
         return r;
@@ -159,54 +247,118 @@ public static class Admin
     // Üyenin profilinde paylaştıkları: hakkında yazısı ve fotoğraflar. Diğer yöneticilerin profiline dokunulmaz.
     public static object ProfileSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        int me = Require(ctx, conn);
+        bool boss;
+        int me = Need(ctx, conn, "profile", out boss);
         Accounts.User u = Member(conn, d);
         if (u.Id != me && Accounts.IsAdmin(u)) throw new ApiException(403, Api.Err("Başka bir site yöneticisinin profili buradan değiştirilemez."));
         People.Moderate(conn, u.Id, Api.Clean(Api.Str(d, "bio"), 160), Api.Bool(d, "noPhoto"), Api.Bool(d, "noCover"));
-        Items.Log(conn, me, "", "@" + u.Username + " profili site yöneticisi tarafından düzenlendi");
+        Items.Log(conn, me, "", "@" + u.Username + " profili site yönetimi tarafından düzenlendi");
         People.Notice(conn, u.Id, "community", "Site yönetimi profilini düzenledi.", "#/profil", me, "");
         Dictionary<string, object> r = new Dictionary<string, object>();
         r["ok"] = true;
         return r;
     }
 
-    // Admin etiketi verir ya da alır. Etiketli hesap paneli yalnızca izler.
+    // Tag ve ek yetkileri kaydeder. tag: onaylı formdaki tagın kimliği ("" = tagsız, paneli izler), perms: tagın dışında verilenler. on = false hepsini alır.
+    // Site yöneticisi her yetkiyi verir. "grant" yetkilisi yalnızca kendi yetkilerini aşmayan ve grant içermeyenleri verir; kendisine ve kendi gibi olanlara dokunamaz.
     public static object AdminSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        int me = Require(ctx, conn);
+        bool boss;
+        int me = Need(ctx, conn, "grant", out boss);
         Accounts.User u = Member(conn, d);
         bool on = Api.Bool(d, "on");
         if (Accounts.IsAdmin(u)) throw new ApiException(400, Api.Err("Bu hesap zaten site yöneticisi."));
         if (on && !u.EmailVerified) throw new ApiException(400, Api.Err("Önce üyenin e-postasını doğrulaması gerekiyor."));
-        if (on && u.EduKind == "sponsor") throw new ApiException(400, Api.Err("Sponsor hesabına admin etiketi verilemez."));
-        int n;
+        if (on && u.EduKind == "sponsor") throw new ApiException(400, Api.Err("Sponsor hesabına yetki verilemez."));
+        string tag = on ? Api.Str(d, "tag") : "";
+        if (tag.Length > 0 && Access.TagOf(tag) == null) throw new ApiException(409, Api.Err("Bu tag artık yok; sayfayı yenile."));
+        List<string> want = new List<string>();
+        if (on)
+            foreach (object o in Items.Seq(d, "perms"))
+            {
+                if (Array.IndexOf(Access.Site, o as string) < 0) throw new ApiException(400, Api.Err("Geçersiz yetki."));
+                want.Add((string)o);
+            }
+        List<string> had = Accounts.PermsOf(u), perms = Teams.SplitPerms(string.Join(",", want));
+        if (tag.Length > 0) perms.RemoveAll(delegate(string p) { return Access.TagOf(tag).Perms.Contains(p); });
+        List<string> next = on ? Access.Effective(tag, string.Join(",", perms)) : new List<string>();
+        if (!boss)
+        {
+            if (u.Id == me) throw new ApiException(403, Api.Err("Kendi yetkilerini değiştiremezsin."));
+            List<string> own = Teams.PermsOf(conn, me);
+            foreach (string p in had) if (p == "grant" || !own.Contains(p)) throw new ApiException(403, Api.Err("Bu kişinin yetkilerini yalnızca site yöneticisi değiştirebilir."));
+            foreach (string p in next) if (p == "grant" || !own.Contains(p)) throw new ApiException(403, Api.Err("Sende olmayan bir yetkiyi ya da tag verme yetkisini veremezsin."));
+        }
         using (SqlCommand cmd = new SqlCommand(on
-            ? "INSERT INTO dbo.SiteAdmins (UserId, ById) SELECT @u, @me WHERE NOT EXISTS (SELECT 1 FROM dbo.SiteAdmins WITH (UPDLOCK, HOLDLOCK) WHERE UserId = @u)"
+            ? "UPDATE dbo.SiteAdmins WITH (UPDLOCK, HOLDLOCK) SET Perms = @p, Tag = @t, ById = @me WHERE UserId = @u; IF @@ROWCOUNT = 0 INSERT INTO dbo.SiteAdmins (UserId, ById, Perms, Tag) VALUES (@u, @me, @p, @t)"
             : "DELETE FROM dbo.SiteAdmins WHERE UserId = @u", conn))
         {
             cmd.Parameters.AddWithValue("@u", u.Id);
-            if (on) cmd.Parameters.AddWithValue("@me", me);
-            n = cmd.ExecuteNonQuery();
+            if (on) { cmd.Parameters.AddWithValue("@me", me); cmd.Parameters.Add("@p", SqlDbType.VarChar, 100).Value = string.Join(",", perms); cmd.Parameters.Add("@t", SqlDbType.VarChar, 20).Value = tag; }
+            try { cmd.ExecuteNonQuery(); }
+            catch (SqlException ex) { if (ex.Number != 2627) throw; throw new ApiException(409, Api.Err("Yetkiler aynı anda değiştirildi; tekrar dene.")); }
         }
-        if (n > 0)
+        bool changed = on != u.Granted || (on && (tag != u.Tag || string.Join(",", had) != string.Join(",", next)));
+        if (changed)
         {
-            Items.Log(conn, me, "", "@" + u.Username + (on ? " hesabına admin etiketi verildi" : " hesabının admin etiketi alındı"));
-            People.Notice(conn, u.Id, "community", on ? "Sana admin etiketi verildi. Sayfayı yenileyince hesap menüsünden yönetici panelini izleyebilirsin." : "Admin etiketin kaldırıldı.", on ? "#/yonetici" : "#/profil", me, "");
+            List<string> names = new List<string>();
+            foreach (string p in next) names.Add(PermName(p));
+            string all = (tag.Length > 0 ? Access.TagOf(tag).Name + " tagı · " : "") + string.Join(", ", names);
+            Items.Log(conn, me, "", "@" + u.Username + (on ? " hesabının yetkileri: " + all : " hesabının tagı ve bütün yetkileri alındı"));
+            People.Notice(conn, u.Id, "community", on ? "Site yetkilerin güncellendi: " + all + ". Geçerli olması için sayfayı yenile." : "Site yetkilerin kaldırıldı.", on && next.Contains("look") ? "#/yonetici" : "#/profil", me, "");
         }
-        Dictionary<string, object> r = new Dictionary<string, object>();
-        r["ok"] = true; r["tag"] = on;
+        Dictionary<string, object> r = Summary(conn);
+        r["on"] = on; r["tag"] = tag; r["perms"] = perms;
         return r;
+    }
+
+    // Yetki formu: paneli gören öneri kaydeder, site yöneticisi onaylar (Access.cs)
+    public static object AccessSave(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        Look(ctx, conn);
+        Access.Save(conn, Api.RequireUser(ctx, conn), d);
+        return Summary(conn);
+    }
+
+    public static object AccessApprove(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        Access.Approve(conn, Require(ctx, conn), d);
+        return Summary(conn);
+    }
+
+    private static string PermName(string p)
+    {
+        switch (p)
+        {
+            case "look": return "paneli izleme";
+            case "task": return "yapılacaklar";
+            case "content": return "paylaşımları düzenleme ve silme";
+            case "report": return "şikâyetler";
+            case "feedback": return "geri bildirimler";
+            case "ads": return "reklam onayı";
+            case "roles": return "danışman ve lider atama";
+            case "grant": return "tag verme";
+            case "announce": return "tüm topluluklara duyuru";
+            case "sponsor": return "sponsor hesapları";
+            case "pages": return "kurumsal sayfalar";
+            case "profile": return "üye profili düzenleme";
+            case "private": return "telefon ve kayıt notu";
+            case "messages": return "bildirilen özel mesajlar";
+            default: return "üye silme";
+        }
     }
 
     // Üyeyi ve ona ait her şeyi kalıcı siler. Kendisi ve diğer site yöneticileri buradan silinemez.
     public static object UserDelete(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        int me = Require(ctx, conn);
+        bool boss;
+        int me = Need(ctx, conn, "delete", out boss);
         Accounts.User u = Member(conn, d);
         if (u.Id == me) throw new ApiException(400, Api.Err("Kendi hesabını buradan silemezsin; Ayarlar'dan silebilirsin."));
         if (Accounts.IsAdmin(u)) throw new ApiException(403, Api.Err("Site yöneticisinin hesabı buradan silinemez."));
+        if (!boss && Accounts.IsTagged(u)) throw new ApiException(403, Api.Err("Yetkili bir hesabı yalnızca site yöneticisi silebilir."));
         Accounts.Wipe(conn, u.Id);
-        Items.Log(conn, me, "", "@" + u.Username + " hesabı site yöneticisi tarafından silindi");
+        Items.Log(conn, me, "", "@" + u.Username + " hesabı site yönetimi tarafından silindi");
         Dictionary<string, object> r = new Dictionary<string, object>();
         r["ok"] = true;
         return r;
@@ -423,7 +575,9 @@ public static class Admin
     // Danışman ata / kaldır. Yalnızca e-postası kodla doğrulanmış @uludag.edu.tr personeli danışman olabilir.
     public static object AdvisorSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        Require(ctx, conn);
+        int me = Api.RequireUser(ctx, conn);
+        bool admin = Teams.IsAdminUser(conn, me);
+        if (!admin && !Teams.Can(conn, me, "roles")) throw new ApiException(403, Api.Err("Danışman atama yetkin yok."));
         string c = Social.CommunityOf(d);
         string email = Api.Clean(Api.Str(d, "email"), 254).ToLowerInvariant();
         bool on = Api.Bool(d, "on");
@@ -436,15 +590,22 @@ public static class Admin
         }
         if (id == 0) throw new ApiException(404, Api.Err("Bu e-postayla kayıtlı hesap yok. Hoca önce siteye kaydolmalı."));
         if (on && !fit) throw new ApiException(400, Api.Err("Yalnızca e-postasını doğrulamış akademik / idari personel danışman olabilir."));
+        if (on && !admin && id == me) throw new ApiException(403, Api.Err("Kendini danışman yapamazsın; bunu site yöneticisi yapar."));
+        int n = 0;
         using (SqlCommand cmd = new SqlCommand(on
-            ? "UPDATE dbo.CommunityRoles SET Role = 'advisor' WHERE UserId = @u AND Community = @c; " +
+            ? "UPDATE dbo.CommunityRoles SET Role = 'advisor' WHERE UserId = @u AND Community = @c AND Role <> 'advisor'; " +
               "IF @@ROWCOUNT = 0 INSERT INTO dbo.CommunityRoles (UserId, Community, Role) VALUES (@u, @c, 'advisor')"
             : "DELETE FROM dbo.CommunityRoles WHERE UserId = @u AND Community = @c AND Role = 'advisor'", conn))
         {
             cmd.Parameters.AddWithValue("@u", id);
             cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;
-            try { cmd.ExecuteNonQuery(); }
-            catch (SqlException ex) { if (ex.Number != 2627) throw; }   // aynı anda gelen iki atama
+            try { n = cmd.ExecuteNonQuery(); }
+            catch (SqlException ex) { if (ex.Number != 2627) throw; }   // zaten danışman ya da aynı anda gelen iki atama
+        }
+        if (n > 0)
+        {
+            Items.Log(conn, me, c, name + (on ? " danışman olarak atandı" : " danışmanlıktan alındı"));
+            People.Notice(conn, id, "community", on ? "topluluğunun danışmanı oldun." : "danışmanlık görevin sona erdi.", "#/topluluk/" + c, 0, c);
         }
         Dictionary<string, object> r = Summary(conn);
         r["name"] = name;

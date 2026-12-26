@@ -1707,3 +1707,30 @@ button.task-photo { cursor:zoom-in; }
 .rep-msg p { margin:0; font-size:14px; overflow-wrap:anywhere; white-space:pre-line; }
 .msg-flag { display:inline-grid; place-items:center; width:32px; height:28px; margin:-8px -8px -8px 4px; padding:0; vertical-align:middle; background:none; border:0; color:inherit; cursor:pointer; border-radius:8px; }
 .msg-flag:hover, .msg-flag:focus-visible { color:var(--danger); }
+
+/* yetki formu: durum ve onay çubuğu formun altında, kaydırırken ekranda kalır */
+.acc-bar { position: sticky; bottom: 12px; z-index: 5; gap: 10px; flex-wrap: wrap; box-shadow: 0 6px 24px -8px rgba(0, 0, 0, .25); }
+@media (max-width: 720px) { .acc-bar { bottom: calc(72px + env(safe-area-inset-bottom)); } }
+
+/* üst katmandaki mesaj kutusu: tarayıcının popover biçimi sıfırlanır */
+.toast-wrap { right: auto; top: auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; }
+.toast-wrap:not(:popover-open) { display: none; }
+
+/* ilgi alanı seçimi */
+.int-chip { cursor: pointer; }
+.int-chip:has(:checked) { background: var(--text); color: var(--bg); border-color: var(--text); }
+.int-chip:has(:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* istatistik grafikleri */
+.chart-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.chart-grid > * { margin: 0; align-content: start; }
+.vbars { display: flex; align-items: flex-end; gap: 2px; height: 140px; border-bottom: 1px solid var(--border-strong); }
+.vbars > span { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.vbars i { display: block; width: 100%; max-width: 32px; background: var(--brand); border-radius: 4px 4px 0 0; }
+.vbars > span:hover { background: var(--surface-2); }
+.vbars > span:hover i { background: var(--brand-strong); }
+
+/* Yönetici paneli: tıklanınca döküm açan sayı kartı */
+.stat-btn { display: flex; flex-direction: column; align-items: flex-start; width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.stat-btn:hover { border-color: var(--brand); }
+.stat-btn .stat-more { margin-top: 6px; color: var(--brand); font-weight: 700; }

@@ -29,6 +29,7 @@ public class DataHandler : IHttpHandler
             object result;
             using (SqlConnection conn = Db.Open())
             {
+                Access.Load(conn);
                 if (op == "state") result = Social.State(ctx, conn);
                 else
                 {
@@ -51,13 +52,18 @@ public class DataHandler : IHttpHandler
                         case "event-delete": result = EventStore.Delete(ctx, conn, body); break;
                         case "event-social": result = EventStore.SocialSet(ctx, conn, body); break;
                         case "admin-overview": result = Admin.Overview(ctx, conn); break;
+                        case "admin-files": result = Admin.Files(ctx, conn); break;
                         case "admin-users": result = Admin.Users(ctx, conn, body); break;
                         case "admin-user": result = Admin.UserInfo(ctx, conn, body); break;
                         case "admin-profile": result = Admin.ProfileSet(ctx, conn, body); break;
                         case "admin-set": result = Admin.AdminSet(ctx, conn, body); break;
+                        case "admin-access-save": result = Admin.AccessSave(ctx, conn, body); break;
+                        case "admin-access-ok": result = Admin.AccessApprove(ctx, conn, body); break;
                         case "admin-user-del": result = Admin.UserDelete(ctx, conn, body); break;
                         case "admin-communities": result = Admin.Communities(ctx, conn); break;
                         case "admin-community": result = Admin.Community(ctx, conn, body); break;
+                        case "admin-stats": result = Stats.Get(ctx, conn, body); break;
+                        case "event-staff": result = EventStore.StaffSet(ctx, conn, body); break;
                         case "admin-sponsors": result = Admin.Sponsors(ctx, conn); break;
                         case "admin-advisor": result = Admin.AdvisorSet(ctx, conn, body); break;
                         case "item-save": result = Items.Save(ctx, conn, body); break;

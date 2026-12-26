@@ -158,6 +158,19 @@ BEGIN
     CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_SiteAdmins_CreatedAt DEFAULT SYSUTCDATETIME()
   );
 END;
+IF COL_LENGTH(N'dbo.SiteAdmins', N'Perms') IS NULL ALTER TABLE dbo.SiteAdmins ADD Perms VARCHAR(100) NOT NULL CONSTRAINT DF_SiteAdmins_Perms DEFAULT '';
+IF COL_LENGTH(N'dbo.SiteAdmins', N'Tag') IS NULL ALTER TABLE dbo.SiteAdmins ADD Tag VARCHAR(20) NOT NULL CONSTRAINT DF_SiteAdmins_Tag DEFAULT '';
+IF OBJECT_ID(N'dbo.Access', N'U') IS NULL
+  CREATE TABLE dbo.Access (
+    Id      INT           NOT NULL CONSTRAINT PK_Access PRIMARY KEY,
+    Draft   NVARCHAR(MAX) NOT NULL,
+    Live    NVARCHAR(MAX) NOT NULL,
+    Rev     INT           NOT NULL,
+    DraftBy INT           NULL,
+    DraftAt DATETIME2     NULL,
+    LiveBy  INT           NULL,
+    LiveAt  DATETIME2     NULL
+  );
 IF OBJECT_ID(N'dbo.EmailCodes', N'U') IS NULL
 BEGIN
   CREATE TABLE dbo.EmailCodes (
@@ -274,6 +287,17 @@ BEGIN
   );
   CREATE INDEX IX_Notices_User ON dbo.Notices (UserId, Id DESC);
   CREATE INDEX IX_Notices_CreatedAt ON dbo.Notices (CreatedAt);
+END;
+IF OBJECT_ID(N'dbo.EventStaff', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.EventStaff (
+    EventId   VARCHAR(24) NOT NULL,
+    UserId    INT         NOT NULL CONSTRAINT FK_EventStaff_Users REFERENCES dbo.Users (Id) ON DELETE CASCADE,
+    Role      VARCHAR(8)  NOT NULL,
+    CreatedAt DATETIME2   NOT NULL CONSTRAINT DF_EventStaff_CreatedAt DEFAULT SYSUTCDATETIME(),
+    CONSTRAINT PK_EventStaff PRIMARY KEY (EventId, UserId)
+  );
+  CREATE INDEX IX_EventStaff_User ON dbo.EventStaff (UserId);
 END;
 IF OBJECT_ID(N'dbo.Prefs', N'U') IS NULL
 BEGIN

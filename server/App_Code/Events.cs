@@ -43,16 +43,89 @@ public static class EventStore
         throw new ApiException(404, Api.Err("Etkinlik bulunamadı; silinmiş olabilir."));
     }
 
-    private static bool Staff(Dictionary<string, string> roles, Social.EventInfo info)
+    // Düzenleyen topluluklardan birinde bu yetkisi var mı
+    private static bool May(Dictionary<string, string> roles, Social.EventInfo info, string perm)
     {
-        foreach (string c in info.Communities) if (roles.ContainsKey(c)) return true;
+        foreach (string c in info.Communities) if (Access.May(roles, c, perm)) return true;
         return false;
     }
 
-    private static bool Leads(Dictionary<string, string> roles, Social.EventInfo info)
+    /* ---------- etkinlik ekibi (dbo.EventStaff) ----------
+       lead: etkinliği düzenler, kayıtları onaylar, etkinlik moderatörü seçer · mod: kayıtları görür ve onaylar.
+       Yalnızca o etkinlikte geçerlidir; kişi düzenleyen toplulukların üyeliğinden çıkınca görevi de geçmez. */
+    private const int StaffMax = 10;
+
+    private static bool MemberOfAny(SqlConnection conn, int user, Social.EventInfo info)
     {
-        foreach (string c in info.Communities) { string r; if (roles.TryGetValue(c, out r) && (r == "advisor" || r == "leader")) return true; }
+        foreach (string c in info.Communities) if (Social.IsMember(conn, user, c)) return true;
         return false;
+    }
+
+    private static string StaffRow(SqlConnection conn, int user, string ev)
+    {
+        using (SqlCommand cmd = new SqlCommand("SELECT Role FROM dbo.EventStaff WHERE EventId = @e AND UserId = @u", conn))
+        {
+            cmd.Parameters.Add("@e", SqlDbType.VarChar, 24).Value = ev; cmd.Parameters.AddWithValue("@u", user);
+            return (cmd.ExecuteScalar() as string) ?? "";
+        }
+    }
+
+    // "lead", "mod" ya da görevi yoksa ""
+    public static string StaffRole(SqlConnection conn, int user, string ev, Social.EventInfo info)
+    {
+        string r = StaffRow(conn, user, ev);
+        return r.Length > 0 && MemberOfAny(conn, user, info) ? r : "";
+    }
+
+    // { event, username, role: lead | mod } atar, { event, user, role: "" } görevden alır
+    public static object StaffSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        Guard.Limit("event-staff:" + me, 60, 3600);
+        string ev = Social.EventOf(d), role = Api.Str(d, "role");
+        if (role != "" && role != "lead" && role != "mod") throw new ApiException(400, Api.Err("Geçersiz görev."));
+        Social.EventInfo info = Get(conn, ev);
+        bool full = May(Teams.RolesOf(conn, me), info, "event"), lead = full || StaffRole(conn, me, ev, info) == "lead";
+        int user = 0;
+        if (role == "")
+        {
+            user = Teams.UserOf(d);
+            if (!lead && user != me) throw new ApiException(403, Api.Err("Etkinlik ekibini değiştirme yetkin yok."));
+        }
+        else
+        {
+            if (!lead) throw new ApiException(403, Api.Err("Etkinlik ekibini değiştirme yetkin yok."));
+            using (SqlCommand cmd = new SqlCommand("SELECT Id FROM dbo.Users WHERE Username = @n", conn))
+            {
+                cmd.Parameters.Add("@n", SqlDbType.NVarChar, 40).Value = Api.Clean(Api.Str(d, "username"), 40).TrimStart('@');
+                object v = cmd.ExecuteScalar();
+                if (v == null || !MemberOfAny(conn, (int)v, info)) throw new ApiException(404, Api.Err("Düzenleyen topluluğun üyeleri arasında bu kullanıcı adı yok."));
+                user = (int)v;
+            }
+        }
+        string old = StaffRow(conn, user, ev);
+        if (!full && user != me && (role == "lead" || old == "lead")) throw new ApiException(403, Api.Err("Etkinlik liderini topluluğun yetkilileri belirler."));
+        if (!full && user == me && role != "") throw new ApiException(403, Api.Err("Kendi görevini değiştiremezsin."));
+        if (old == role) return Social.State(ctx, conn);
+        using (SqlTransaction tx = conn.BeginTransaction())
+        {
+            Db.Lock(conn, tx, "uw-event-staff:" + ev);
+            using (SqlCommand cmd = new SqlCommand(role == ""
+                ? "DELETE FROM dbo.EventStaff WHERE EventId = @e AND UserId = @u; SELECT 1"
+                : "UPDATE dbo.EventStaff SET Role = @r WHERE EventId = @e AND UserId = @u; IF @@ROWCOUNT > 0 SELECT 1 ELSE IF (SELECT COUNT(*) FROM dbo.EventStaff WHERE EventId = @e) >= " + StaffMax +
+                  " SELECT 0 ELSE BEGIN INSERT INTO dbo.EventStaff (EventId, UserId, Role) VALUES (@e, @u, @r); SELECT 1 END", conn, tx))
+            {
+                cmd.Parameters.Add("@e", SqlDbType.VarChar, 24).Value = ev; cmd.Parameters.AddWithValue("@u", user);
+                cmd.Parameters.Add("@r", SqlDbType.VarChar, 8).Value = role;
+                if (Convert.ToInt32(cmd.ExecuteScalar()) == 0) throw new ApiException(409, Api.Err("Bir etkinliğin ekibinde en fazla " + StaffMax + " kişi olabilir."));
+            }
+            tx.Commit();
+        }
+        string title = IdOf(ev) > 0 ? TitleOf(conn, IdOf(ev)) : "", what = role == "lead" ? "etkinlik lideri" : "etkinlik moderatörü";
+        if (user != me) People.Notice(conn, user, "event", role == "" ? "Etkinlik ekibindeki görevin sona erdi." : "Bir etkinliğin ekibine alındın: " + what + ".", "#/etkinlik/" + ev, 0, "");
+        foreach (string c in info.Communities)
+            global::Items.Log(conn, me, c, People.NameOf(conn, user) + (role == "" ? " etkinlik ekibinden çıkarıldı" : " " + what + " oldu") + (title.Length > 0 ? ": “" + title + "”" : ""));
+        return Social.State(ctx, conn);
     }
 
     // Denetim kaydı: düzenleyen her topluluğun yetkilileri ve site yöneticisi görür
@@ -77,8 +150,10 @@ public static class EventStore
         if (IdOf(ev) == 0) throw new ApiException(400, Api.Err("Bu etkinlik siteden değiştirilemiyor."));
         Social.EventInfo info = Get(conn, ev);
         Dictionary<string, string> roles = Teams.RolesOf(conn, me);
-        if (!Staff(roles, info)) throw new ApiException(403, Api.Err("Etkinliği yalnızca düzenleyen topluluğun yetkilileri değiştirebilir."));
-        if (delete && info.Creator != me && !Leads(roles, info)) throw new ApiException(403, Api.Err("Etkinliği yalnızca oluşturan kişi ya da topluluğun lideri silebilir."));
+        if (Teams.Can(conn, me, "content")) return IdOf(ev);   // site yöneticisi ve içerik yetkilisi
+        if (delete && May(roles, info, "eventdel")) return IdOf(ev);
+        if (!May(roles, info, "event") && !(StaffRole(conn, me, ev, info) == "lead" && !delete)) throw new ApiException(403, Api.Err("Etkinliği yalnızca düzenleyen topluluğun yetkilileri değiştirebilir."));
+        if (delete && info.Creator != me) throw new ApiException(403, Api.Err("Etkinliği yalnızca oluşturan kişi ya da topluluğun lideri silebilir."));
         return IdOf(ev);
     }
 
@@ -104,7 +179,7 @@ public static class EventStore
                 e["social"] = ReadSocial(rd.GetString(11));
                 e["cover"] = rd.GetString(12).Length == 0 ? "" : R2.PublicUrl(rd.GetString(12));
                 list.Add(e);
-                foreach (string c in comms) if (roles.ContainsKey(c)) { managed.Add(id); break; }
+                foreach (string c in comms) if (Access.May(roles, c, "regs")) { managed.Add(id); break; }
             }
         return list;
     }
@@ -228,7 +303,7 @@ public static class EventStore
             {
                 string c = o as string;
                 if (c == null || !Social.Communities.ContainsKey(c)) throw new ApiException(400, Api.Err("Topluluk bulunamadı."));
-                if (!roles.ContainsKey(c)) throw new ApiException(403, Api.Err("Yalnızca yetkilisi olduğun topluluklar adına etkinlik oluşturabilirsin."));
+                if (!Access.May(roles, c, "event")) throw new ApiException(403, Api.Err("Yalnızca yetkilisi olduğun topluluklar adına etkinlik oluşturabilirsin."));
                 if (!comms.Contains(c)) comms.Add(c);
             }
         if (comms.Count == 0) throw new ApiException(400, Api.Err("Etkinliği düzenleyen topluluğu seç."));
@@ -301,7 +376,7 @@ public static class EventStore
         using (SqlTransaction tx = conn.BeginTransaction())
         {
             using (SqlCommand cmd = new SqlCommand(
-                "DELETE FROM dbo.EventRsvps WHERE EventId = @e; " +
+                "DELETE FROM dbo.EventRsvps WHERE EventId = @e; DELETE FROM dbo.EventStaff WHERE EventId = @e; " +
                 Uploads.MarkSql + " WHERE DeletedAt IS NULL AND (PostId = @neg OR PostId IN (SELECT Id FROM dbo.Posts WHERE EventId = @e)); " +
                 "DELETE FROM dbo.Posts WHERE EventId = @e; DELETE FROM dbo.Items WHERE Ref = @e AND Kind IN ('rating', 'promo'); DELETE FROM dbo.Events WHERE Id = @id", conn, tx))
             {

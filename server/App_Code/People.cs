@@ -418,6 +418,7 @@ public static class People
             Dictionary<string, object> p = (Dictionary<string, object>)Teams.ParseAnswers(old);
             if (d.ContainsKey("saved")) p["saved"] = PostIds(d, "saved");
             if (d.ContainsKey("hidden")) p["hidden"] = PostIds(d, "hidden");
+            if (d.ContainsKey("interests")) p["interests"] = Stats.Interests(Items.Seq(d, "interests"));
             if (d.ContainsKey("theme")) p["theme"] = Api.Str(d, "theme") == "dark" ? "dark" : "light";
             object v;
             if (d.TryGetValue("notif", out v) && v is Dictionary<string, object>)

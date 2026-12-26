@@ -8,10 +8,10 @@
 
   const UI = window.UI = {
     feedFilter: 'tumu', feedSort: 'onerilen',
-    discover: { q: '', date: 'all', loc: 'all', priv: 'all' },
+    discover: { q: '', date: 'all', loc: 'all', priv: 'all', topic: '' },
     jobs: { type: 'Tümü', tags: [], mode: 'all', q: '', followed: false, sort: 'yeni' },
     eventCat: 'Tümü', mediaComm: 'all', notifFilter: 'all', sponsorCat: 'Tümü', memberQ: '', adminComm: 'kodkahve', modFilter: 'all',
-    adm: { over: null, users: null, comms: null, comm: null, sponsors: null, q: '', page: 0, busy: false, error: '', seq: 0 },   // yönetici paneli: yalnızca bellekte
+    adm: { over: null, users: null, comms: null, comm: null, sponsors: null, stats: null, q: '', page: 0, busy: false, error: '', seq: 0 },   // yönetici paneli: yalnızca bellekte
     people: { q: '', keys: null, total: 0, page: 0, size: 1, busy: false, error: '' }, personAt: {}, personErr: {}
   };
 
@@ -54,10 +54,12 @@
   }
   const canModerate = (p) => K.isManager() && p.community && K.MANAGED.includes(p.community);
 
-  // Site yöneticisi paylaşılan her kaydı düzenleyip silebilir (live.js: adm-edit / adm-del). kinds: 'ed' düzenle · 'd' sil
+  // İçerik yetkisinin kapsadığı kayıt mı (sunucu: Items.Shared)
+  const isShared = (id) => ['needs', 'listings', 'trainings', 'projects', 'magazines'].some((k) => (state[k] || []).some((x) => x.id === id)) || state.events.some((e) => (e.ratings || []).some((x) => x.id === id));
+  // Site yöneticisi her kaydı, içerik yetkilisi paylaşımları düzenleyip silebilir (live.js: adm-edit / adm-del). kinds: 'ed' düzenle · 'd' sil
   function admBtns(id, kinds = 'ed', what = 'Kaydı') {
-    if (!LIVE || !K.siteAdmin() || !id) return '';
-    return (kinds.includes('e') ? `<button class="btn btn-sm btn-ghost" data-action="adm-edit" data-id="${esc(id)}" title="Site yöneticisi: düzenle" aria-label="${what} düzenle">${icon('edit', 'ico-sm')}</button>` : '') + (kinds.includes('d') ? `<button class="btn btn-sm btn-ghost" data-action="adm-del" data-id="${esc(id)}" title="Site yöneticisi: sil" aria-label="${what} sil">${icon('trash', 'ico-sm')}</button>` : '');
+    if (!LIVE || !id || !(K.siteAdmin() || (K.can('content') && isShared(id)) || (K.can('sponsor') && state.pages[id]))) return '';
+    return (kinds.includes('e') ? `<button class="btn btn-sm btn-ghost" data-action="adm-edit" data-id="${esc(id)}" title="Site yönetimi: düzenle" aria-label="${what} düzenle">${icon('edit', 'ico-sm')}</button>` : '') + (kinds.includes('d') ? `<button class="btn btn-sm btn-ghost" data-action="adm-del" data-id="${esc(id)}" title="Site yönetimi: sil" aria-label="${what} sil">${icon('trash', 'ico-sm')}</button>` : '');
   }
 
   // Etkinliğin yüklenen fotoğrafı; yoksa kategori çizimi
@@ -130,7 +132,8 @@
             <button data-action="save" data-id="${p.id}">${icon('bookmark')}${p.saved ? 'Kaydedilenlerden çıkar' : 'Gönderiyi kaydet'}</button>
             <button data-action="copy-link" data-id="${p.id}">${icon('link')}Bağlantıyı kopyala</button>
             ${mine ? `<hr><button data-action="edit-post" data-id="${p.id}">${icon('edit')}Düzenle</button><button class="danger" data-action="delete-post" data-id="${p.id}">${icon('trash')}Sil</button>` : `<button data-action="hide-post" data-id="${p.id}">${icon('eyeOff')}Gönderiyi gizle</button><button data-action="report" data-kind="Gönderi" data-id="${p.id}">${icon('flag')}Bildir</button>`}
-            ${K.siteAdmin() && !mine && p.srv ? `<hr><div class="menu-label">Site yöneticisi</div><button data-action="edit-post" data-id="${p.id}">${icon('edit')}Düzenle</button><button class="danger" data-action="delete-post" data-id="${p.id}">${icon('trash')}Sil</button>` : canModerate(p) && !mine ? `<hr><div class="menu-label">Moderasyon</div><button class="danger" data-action="mod-remove-post" data-id="${p.id}">${icon('trash')}Gönderiyi kaldır</button>` : ''}
+            ${!mine && p.srv && p.author.kind === 'page' && (P(p.author.id) || {}).canEdit && !K.can('content') ? `<hr><div class="menu-label">Sponsor izniyle</div><button data-action="edit-post" data-id="${p.id}">${icon('edit')}Düzenle</button>` : ''}
+            ${K.can('content') && !mine && p.srv ? `<hr><div class="menu-label">Site yönetimi</div><button data-action="edit-post" data-id="${p.id}">${icon('edit')}Düzenle</button><button class="danger" data-action="delete-post" data-id="${p.id}">${icon('trash')}Sil</button>` : canModerate(p) && !mine ? `<hr><div class="menu-label">Moderasyon</div><button class="danger" data-action="mod-remove-post" data-id="${p.id}">${icon('trash')}Gönderiyi kaldır</button>` : ''}
           </div>
         </div>
       </header>
@@ -164,7 +167,7 @@
 
   /* ---------- sağ sütun ---------- */
   function rail() {
-    const groups = Object.values(state.communities).filter((c) => !c.joined && !c.requested && c.type !== 'Gizli').slice(0, 3);
+    const groups = Object.values(state.communities).filter((c) => !c.joined && !c.requested && c.type !== 'Gizli').sort((a, b) => K.forMe(K.commKeys(b)) - K.forMe(K.commKeys(a))).slice(0, 3);
     const events = state.events.filter((e) => e.start > Date.now()).sort((a, b) => a.start - b.start).slice(0, 3);
     const people = state.connections.suggestions.filter((s) => !state.connections.friends.includes(s.id) && U(s.id)).slice(0, 3);
     return `
@@ -310,8 +313,8 @@
     if (f === 'sponsor') posts = posts.filter((p) => p.type === 'sponsor');
     if (UI.feedSort === 'yeni') posts.sort((a, b) => b.ts - a.ts);
     else {
-      // Önerilen: etkileşim / yaş; kendi yeni gönderin en üstte kalır
-      const score = (p) => (isMine(p) && Date.now() - p.ts < 30 * 60000 ? 1e6 : 0) + (p.all && Date.now() - p.ts < 7 * 864e5 ? 1e5 : 0) + (p.likes + p.shares * 2) / Math.pow((Date.now() - p.ts) / 3600000 + 2, 1.2);
+      // Önerilen: etkileşim / yaş; ilgi alanındaki gönderiler öne geçer, kendi yeni gönderin en üstte kalır
+      const score = (p) => (isMine(p) && Date.now() - p.ts < 30 * 60000 ? 1e6 : 0) + (p.all && Date.now() - p.ts < 7 * 864e5 ? 1e5 : 0) + (p.likes + p.shares * 2 + (K.forMe(K.postKeys(p)) ? 4 : 0)) / Math.pow((Date.now() - p.ts) / 3600000 + 2, 1.2);
       posts.sort((a, b) => score(b) - score(a));
     }
     const stories = state.stories.filter((s) => !s.hidden).sort((a, b) => (a.muted - b.muted) || (a.seen - b.seen));
@@ -327,6 +330,7 @@
       <section class="card edge composer" aria-label="Gönderi oluştur">
         <div class="row">${avatar({ ...me(), kind: 'user' }, 'md')}<button class="composer-input" data-action="compose">Aklından neler geçiyor, ${esc(me().name.split(' ')[0])}?</button></div>
       </section>
+      ${interestAsk()}
       <div class="feed-filter">
         ${chips([['tumu', 'Tümü'], ['takip', 'Takip ettiklerim'], ['etkinlik', 'Etkinlikler'], ['duyuru', 'Duyurular'], ['sponsor', 'Sponsor ihtiyaçları']], f, 'feed-filter')}
         <label class="sr-only" for="feed-sort">Sıralama</label>
@@ -359,12 +363,35 @@
   const adHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
   V.adCard = adCard;
 
+  /* ---------- ilgi alanları ---------- */
+  const tagUrl = (t) => '#/kesfet?q=' + encodeURIComponent('#' + t);
+  const cap = (t) => t.charAt(0).toLocaleUpperCase('tr') + t.slice(1);
+  // Bir kez sorulur; "Şimdi değil" denirse tekrar çıkmaz, profilden açılır
+  function interestAsk() {
+    if (state.interests || window.Sync.pending() || K.isBrand() || K.siteAdmin()) return '';
+    return `<section class="card card-pad stack int-ask"><div><h2 style="font-size:16px">Nelerle ilgileniyorsun?</h2><p class="small muted" style="margin:2px 0 0">Birkaç konu seç; akışında ve Keşfet’te önce onlar görünsün.</p></div><div class="btn-row"><button class="btn btn-primary" data-action="interests">${icon('sparkle', 'ico-sm')}Konuları seç</button><button class="btn btn-ghost" data-action="interests-skip">Şimdi değil</button></div></section>`;
+  }
+  // Yalnızca kişinin kendi profilinde görünür
+  function interestCard(posts) {
+    const l = K.interests(), st = K.tagStats(posts).slice(0, 8);
+    return `<section class="card card-pad stack"><div class="row-between" style="gap:8px"><h2 style="font-size:16px">İlgi alanlarım</h2><button class="btn btn-sm" data-action="interests">${icon('edit', 'ico-sm')}${l.length ? 'Düzenle' : 'Seç'}</button></div>
+      ${l.length ? `<div class="row" style="flex-wrap:wrap;gap:8px">${l.map((t) => `<a class="chip" href="${tagUrl(t)}">#${esc(t)}</a>`).join('')}</div>` : '<p class="small muted" style="margin:0">Seçtiğin konular akışında ve Keşfet’te öne çıkar.</p>'}
+      ${st.length ? `<h3 style="font-size:15px;margin:8px 0 0">Paylaşımlarındaki hashtagler</h3>${hbars(st.map((x) => ['#' + x.tag, x.n, `${num(x.likes)} beğeni`]), ' paylaşım')}` : ''}
+      <span class="xs muted">${icon('lock', 'ico-sm')} Bu bölümü yalnızca sen görürsün.</span></section>`;
+  }
+
   /* ---------- keşfet & arama ---------- */
   function discoverResults(tab) {
     const d = UI.discover;
     const raw = d.q.trim();
     const q = lower(raw.replace(/^#/, ''));
-    const hit = (...fields) => !q || fields.some((x) => lower(x).includes(q));
+    // "#kamp" yalnızca hashtag, etiket ve kategoriye bakar; düz kelime her yerde aranır
+    const tagQ = raw[0] === '#' ? K.fold(q) : '';
+    const hit = (...fields) => !q || (!tagQ && fields.some((x) => lower(x).includes(q)));
+    const tagged = (keys) => !!tagQ && keys.some((k) => k.startsWith(tagQ));
+    const mineT = K.interests();
+    const topicOk = (keys) => !d.topic || K.onTopic(keys, d.topic === 'me' ? mineT : [d.topic]);
+    const first = (keysOf) => (a, b) => K.forMe(keysOf(b)) - K.forMe(keysOf(a));       // ilgi alanındakiler önce
     const now = Date.now();
     const inDate = (ts, future) => {
       if (d.date === 'all') return true;
@@ -374,17 +401,18 @@
     const locOk = (city) => d.loc === 'all' || city === d.loc;
     const privOk = (t) => d.priv === 'all' || t === d.priv;
 
-    const comms = Object.values(state.communities).filter((c) => (c.type !== 'Gizli' || c.joined) && hit(c.name, c.desc, c.category, c.tags.join(' ')) && locOk(c.city) && privOk(c.type));
+    const comms = Object.values(state.communities).filter((c) => (c.type !== 'Gizli' || c.joined) && (hit(c.name, c.desc, c.category, c.tags.join(' ')) || tagged(K.commKeys(c))) && topicOk(K.commKeys(c)) && locOk(c.city) && privOk(c.type)).sort(first(K.commKeys));
     const topl = comms;
-    const pages = openPages().filter((p) => hit(p.name, p.desc, p.category) && locOk(p.city));
+    const pages = openPages().filter((p) => (hit(p.name, p.desc, p.category) || tagged(K.words(p.category))) && topicOk(K.words(p.category)) && locOk(p.city));
     const posts = state.posts.filter((p) => {
       const a = entity(p.author);
-      if (!hit(p.text, a?.name, p.community ? C(p.community).name : '')) return false;
+      if (!hit(p.text, a?.name, p.community ? C(p.community).name : '') && !tagged(K.hashtags(p.text).map(K.fold))) return false;
+      if (!topicOk(K.postKeys(p))) return false;
       if (!inDate(p.ts, false)) return false;
       if (d.priv !== 'all' && p.visibility !== d.priv) return false;
       return true;
-    });
-    const events = state.events.filter((e) => hit(e.title, e.location, e.category, e.desc) && inDate(e.start, true) && (d.loc === 'all' || e.location.includes(d.loc)));
+    }).sort(first(K.postKeys));
+    const events = state.events.filter((e) => (hit(e.title, e.location, e.category, e.desc) || tagged(K.eventKeys(e))) && topicOk(K.eventKeys(e)) && inDate(e.start, true) && (d.loc === 'all' || e.location.includes(d.loc))).sort(first(K.eventKeys));
 
     const commRow = (c) => `<div class="list-item">${avatar({ ...c, kind: 'community' }, 'md')}<a class="grow" href="#/topluluk/${c.id}"><b>${esc(c.name)}</b><span>${num(c.members)} üye · ${esc(c.type)} · ${esc(c.city)}${LIVE ? '' : ` · ${Math.max(1, (c.members % 17))} tanıdık üye`}</span></a><div class="btn-row">${joinButton(c, true)}</div></div>`;
     const pageRow = (p) => `<div class="list-item">${avatar({ ...p, kind: 'page' }, 'md')}<a class="grow" href="#/sayfa/${p.id}"><b>${esc(p.name)} ${verified(p.verified)}</b><span>${esc(p.category)} · ${num(p.followers)} takipçi</span></a><div class="btn-row"><button class="btn btn-sm ${p.following ? 'btn-success' : 'btn-soft'}" data-action="follow-page" data-id="${p.id}">${p.following ? 'Takip ediliyor' : 'Takip et'}</button></div></div>`;
@@ -397,7 +425,7 @@
     if (tab === 'gonderiler') return posts.length ? posts.map(postCard).join('') : `<div class="card">${empty('search', 'Gönderi bulunamadı', 'Anahtar kelimeyi veya tarih aralığını değiştir.')}</div>`;
 
     const total = topl.length + pages.length + posts.length + events.length;
-    if (!total) return `<div class="card">${empty('search', `“${esc(raw)}” için sonuç yok`, 'Yazımı kontrol et ya da daha genel bir kelime dene.')}</div>`;
+    if (!total) return `<div class="card">${empty('search', raw ? `“${esc(raw)}” için sonuç yok` : 'Bu konuda henüz paylaşım yok', raw ? 'Yazımı kontrol et ya da daha genel bir kelime dene.' : 'Başka bir konu seç ya da bu konuda ilk paylaşımı sen yap.')}</div>`;
     return [
       topl.length ? section('Topluluklar', topl.length, topl.slice(0, 3).map(commRow).join(''), 'topluluklar') : '',
       events.length ? section('Etkinlikler', events.length, events.slice(0, 3).map(eventRow).join(''), 'etkinlikler') : '',
@@ -412,7 +440,9 @@
     if (r.q.has('q')) UI.discover.q = r.q.get('q');
     const d = UI.discover;
     const sel = (key, label, opts) => `<label class="field" style="flex:1;min-width:140px"><span class="sr-only">${label}</span><select class="select" data-change="discover-filter" data-key="${key}" aria-label="${label}">${opts.map(([v, l]) => `<option value="${v}" ${d[key] === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
-    const trending = ['kamp', 'meetup', 'açıksahne', 'bisiklet', 'fotoğraf', 'gönüllülük'];
+    const trending = K.trends(), own = K.interests(), known = K.TOPICS.map((t) => t.tag);
+    if (d.topic === 'me' && !own.length) d.topic = '';
+    const topics = own.concat(known.filter((t) => !own.some((x) => K.fold(x) === K.fold(t))));
     return {
       title: 'Keşfet',
       html: `
@@ -426,8 +456,10 @@
           ${sel('loc', 'Konum', [['all', 'Tüm şehirler'], ['Bursa', 'Bursa'], ['İstanbul', 'İstanbul'], ['İzmir', 'İzmir'], ['Ankara', 'Ankara']])}
           ${sel('priv', 'Gizlilik', [['all', 'Tüm gizlilik'], ['Herkese açık', 'Herkese açık'], ['Topluluk üyeleri', 'Topluluk üyeleri']])}
         </div>
-        ${!d.q ? `<div class="row" style="flex-wrap:wrap;gap:8px"><span class="small muted">Gündemde:</span>${trending.map((t) => `<a class="chip" href="#/kesfet?q=${encodeURIComponent('#' + t)}">#${t}</a>`).join('')}</div>` : ''}
+        <div class="row" style="gap:8px"><div class="grow" style="min-width:0">${chips([['', 'Tümü'], ...(own.length ? [['me', 'Senin için']] : []), ...topics.map((t) => [t, esc(cap(t))])], d.topic, 'discover-topic')}</div><button type="button" class="icon-btn" data-action="interests" aria-label="İlgi alanlarını düzenle" title="İlgi alanlarını düzenle">${icon('edit', 'ico-sm')}</button></div>
+        ${!d.q && trending.length ? `<div class="row" style="flex-wrap:wrap;gap:8px"><span class="small muted">Gündemde:</span>${trending.map((t) => `<a class="chip" href="${tagUrl(t.tag)}">#${esc(t.tag)} <span class="muted">${t.n}</span></a>`).join('')}</div>` : ''}
       </section>
+      ${interestAsk()}
       <section class="card" style="overflow:hidden">${tabs([['tumu', 'Tümü'], ['topluluklar', 'Topluluklar'], ['gonderiler', 'Gönderiler'], ['sayfalar', 'Sayfalar'], ['etkinlikler', 'Etkinlikler']], tab, '#/kesfet')}</section>
       <div id="discover-results" class="stack-lg" data-tab="${esc(tab)}">${discoverResults(tab)}</div>`
     };
@@ -504,7 +536,7 @@
     } else if (tab === 'etkinlikler') {
       const evs = state.events.filter((e) => e.communities.includes(c.id)).sort((a, b) => a.start - b.start);
       body = evs.length ? `<section class="card"><div class="list">${evs.map((e) => `<a class="event-row" href="#/etkinlik/${e.id}">${dateBlock(e.start)}<span class="grow"><b style="display:block">${esc(e.title)}</b><span class="small muted">${fmt.time(e.start)} · ${esc(e.location)}${e.communities.length > 1 ? ' · Ortak etkinlik' : ''}</span></span>${e.start < Date.now() ? '<span class="badge">Geçmiş</span>' : e.attending ? '<span class="badge green">Katılıyorsun</span>' : ''}</a>`).join('')}</div></section>` : `<div class="card">${empty('calendar', 'Planlanmış etkinlik yok', 'Yeni etkinlikler burada görünür.')}</div>`;
-      if (manage) body = `<div class="btn-row pad-x"><button class="btn btn-primary" data-action="compose" data-type="event" data-community="${c.id}">${icon('plus')}Etkinlik oluştur</button></div>` + body;
+      if (K.roleCan(c.id, 'event')) body = `<div class="btn-row pad-x"><button class="btn btn-primary" data-action="compose" data-type="event" data-community="${c.id}">${icon('plus')}Etkinlik oluştur</button></div>` + body;
     } else if (tab === 'medya') {
       const items = galleryItems().filter((g) => g.community === c.id);
       body = items.length ? `<div class="gallery">${items.map((g) => galleryTile(g, items)).join('')}</div>` : `<div class="card">${empty('image', 'Medya arşivi boş', 'Paylaşılan fotoğraflar burada toplanır.')}</div>`;
@@ -512,19 +544,19 @@
       const sp = c.sponsors.map(P).filter(Boolean);
       const needs = state.needs.filter((n) => n.community === c.id);
       body = `<section class="card"><div class="card-head"><h2>Sponsorlar</h2></div><div class="list" style="margin-top:6px">${sp.length ? sp.map((p) => `<a class="list-item" href="#/sayfa/${p.id}">${avatar({ ...p, kind: 'page' }, 'md')}<span class="grow"><b>${esc(p.name)} ${verified(p.verified)}</b><span>${esc(p.category)}</span></span>${icon('chevronRight')}</a>`).join('') : `<div class="list-item muted">Henüz sponsor yok.</div>`}</div></section>
-        <section class="card"><div class="card-head"><h2>İhtiyaçlar</h2>${manage ? `<button class="btn btn-sm btn-soft" data-action="compose" data-type="sponsor" data-community="${c.id}">${icon('plus', 'ico-sm')}İhtiyaç ekle</button>` : ''}</div><div class="stack" style="padding:12px 16px 16px">${needs.length ? needs.map(needCard).join('') : '<span class="muted small">Açık ihtiyaç yok.</span>'}</div></section>`;
+        <section class="card"><div class="card-head"><h2>İhtiyaçlar</h2>${K.roleCan(c.id, 'need') ? `<button class="btn btn-sm btn-soft" data-action="compose" data-type="sponsor" data-community="${c.id}">${icon('plus', 'ico-sm')}İhtiyaç ekle</button>` : ''}</div><div class="stack" style="padding:12px 16px 16px">${needs.length ? needs.map(needCard).join('') : '<span class="muted small">Açık ihtiyaç yok.</span>'}</div></section>`;
     }
     return {
       title: c.name,
       html: `
       <section class="card edge profile-head">
-        <div class="cover-wrap">${media(K.safePhoto(c.cover) ? { src: c.cover, alt: c.name + ' kapak fotoğrafı' } : { scene: c.scene }, 'profile-cover')}${manage ? `<div class="cover-tools"><label class="btn btn-sm cover-btn">${icon('image', 'ico-sm')}${c.cover ? 'Kapağı değiştir' : 'Kapak fotoğrafı ekle'}<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="comm-photo" data-id="${c.id}" data-kind="cover"></label>${c.cover ? `<button class="btn btn-sm cover-btn" data-action="comm-photo-del" data-id="${c.id}" data-kind="cover">Kaldır</button>` : ''}</div>` : ''}</div>
+        <div class="cover-wrap">${media(K.safePhoto(c.cover) ? { src: c.cover, alt: c.name + ' kapak fotoğrafı' } : { scene: c.scene }, 'profile-cover')}${K.roleCan(c.id, 'profile') ? `<div class="cover-tools"><label class="btn btn-sm cover-btn">${icon('image', 'ico-sm')}${c.cover ? 'Kapağı değiştir' : 'Kapak fotoğrafı ekle'}<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="comm-photo" data-id="${c.id}" data-kind="cover"></label>${c.cover ? `<button class="btn btn-sm cover-btn" data-action="comm-photo-del" data-id="${c.id}" data-kind="cover">Kaldır</button>` : ''}</div>` : ''}</div>
         <div class="profile-info">
-          <div class="av-wrap">${avatar({ ...c, kind: 'community' }, 'xl')}${manage ? `<label class="av-edit" title="Logoyu değiştir">${icon('image', 'ico-sm')}<span class="sr-only">Logoyu değiştir</span><input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="comm-photo" data-id="${c.id}" data-kind="photo"></label>` : ''}</div>
+          <div class="av-wrap">${avatar({ ...c, kind: 'community' }, 'xl')}${K.roleCan(c.id, 'profile') ? `<label class="av-edit" title="Logoyu değiştir">${icon('image', 'ico-sm')}<span class="sr-only">Logoyu değiştir</span><input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" data-change="comm-photo" data-id="${c.id}" data-kind="photo"></label>` : ''}</div>
           <div class="grow"><h1>${esc(c.name)}</h1><p class="muted small">${esc(c.city)} · ${num(c.members)} üye · ${esc(c.type)} topluluk</p></div>
           <div class="profile-actions">${joinButton(c)}${K.canMessage() && (!LIVE || state.conversations.some((x) => x.community === c.id)) ? `<a class="btn" href="#/mesajlar${LIVE ? '/c-' + c.id : ''}">${icon('message', 'ico-sm')}Mesaj</a>` : ''}
             <div class="menu-wrap"><button class="btn" data-action="toggle-menu" data-menu="cm-${c.id}" aria-label="Diğer seçenekler" aria-haspopup="true" aria-expanded="false">${icon('more')}</button>
-              <div class="popover" data-popover="cm-${c.id}" hidden><button data-action="copy-link" data-href="${base}">${icon('link')}Bağlantıyı kopyala</button><button data-action="report" data-kind="Topluluk" data-id="${c.id}">${icon('flag')}Topluluğu bildir</button>${manage && K.siteAdmin() ? `<hr><a href="#/yonetici?tab=topluluklar&c=${c.id}">${icon('shield')}Topluluğu yönet</a>` : manage ? `<hr>${K.isAdmin() ? `<button data-action="comm-settings" data-id="${c.id}">${icon('settings')}Topluluk ayarları</button>` : ''}<a href="#/yonetim">${icon('shield')}Yönetim paneli</a>` : ''}</div></div>
+              <div class="popover" data-popover="cm-${c.id}" hidden><button data-action="copy-link" data-href="${base}">${icon('link')}Bağlantıyı kopyala</button><button data-action="report" data-kind="Topluluk" data-id="${c.id}">${icon('flag')}Topluluğu bildir</button>${manage && K.siteAdmin() ? `<hr><a href="#/yonetici?tab=topluluklar&c=${c.id}">${icon('shield')}Topluluğu yönet</a>` : manage ? `<hr>${K.roleCan(c.id, 'posting') ? `<button data-action="comm-settings" data-id="${c.id}">${icon('settings')}Topluluk ayarları</button>` : ''}<a href="#/yonetim">${icon('shield')}Yönetim paneli</a>` : ''}</div></div>
           </div>
         </div>
         ${tabs([['gonderiler', 'Gönderiler'], ['hakkinda', 'Hakkında'], ['etkinlikler', 'Etkinlikler'], ['medya', 'Medya'], ['sponsorlar', 'Sponsorlar']], tab, base)}
@@ -549,7 +581,7 @@
     return {
       title: 'Etkinlikler',
       html: `
-      <div class="page-head"><div><h1>Etkinlikler</h1><p>Topluluk etkinlikleri, ortak etkinlikler ve hatırlatmalar.</p></div>${K.isManager() ? `<button class="btn btn-primary" data-action="compose" data-type="event">${icon('plus')}Etkinlik oluştur</button>` : ''}</div>
+      <div class="page-head"><div><h1>Etkinlikler</h1><p>Topluluk etkinlikleri, ortak etkinlikler ve hatırlatmalar.</p></div>${K.commsFor('event').length ? `<button class="btn btn-primary" data-action="compose" data-type="event">${icon('plus')}Etkinlik oluştur</button>` : ''}</div>
       <section class="card" style="overflow:hidden">${tabs([['yaklasan', 'Yaklaşan'], ['katildiklarim', 'Katıldıklarım'], ['ortak', 'Ortak etkinlikler'], ['gecmis', 'Geçmiş']], tab, '#/etkinlikler')}</section>
       ${chips(cats.map((c) => [c, c]), UI.eventCat, 'event-cat')}
       ${evs.length ? `<div class="stack">${evs.map((e) => `<article class="card event-card">
@@ -600,7 +632,7 @@
   }
   // Düzenleyen topluluğun moderatör ve yöneticileri link ekler / kaldırır
   function socialManage(e) {
-    if (!K.canSeeResponses(e)) return '';
+    if (!K.eventCan(e, 'event')) return '';
     const list = socialList(e);
     const left = K.SOCIAL_MAX - list.length;
     return `<section class="card card-pad stack" id="sosyal"><div><h2 class="row" style="font-size:16px;gap:6px">${icon('share', 'ico-sm')}Sosyal medya paylaşımları</h2><p class="small muted" style="margin:2px 0 0">Etkinlik fotoğraflarını sosyal medyada paylaştıysanız linkini ekleyin; etkinlik kartında platform ikonunun yanında görünür. İsteğe bağlı · en fazla ${K.SOCIAL_MAX} link.</p></div>
@@ -624,7 +656,7 @@
   const REG = { pending: ['amber', 'Bekliyor'], approved: ['green', 'Onaylandı'], rejected: ['', 'Reddedildi'] };
   function eventResponses(e) {
     const appr = K.needsApproval(e);
-    if (!(e.form || appr) || !K.canSeeResponses(e)) return '';
+    if (!(e.form || appr || !K.eventMan(e, 'regs')) || !K.canSeeResponses(e)) return '';
     const all = (e.responses || []).slice().sort((a, b) => b.ts - a.ts);
     const cnt = { pending: 0, approved: 0, rejected: 0 }; all.forEach((r) => { cnt[r.status || 'approved'] = (cnt[r.status || 'approved'] || 0) + 1; });
     const f = appr && ['pending', 'approved', 'rejected'].includes(UI.regFilter) ? UI.regFilter : 'all';
@@ -636,9 +668,21 @@
     // Başvuranın gerçek hesabı: formdaki ad ve e-posta kişinin kendi beyanıdır
     const acct = all.some((r) => r.srv);
     const who = (r) => { const u = U(r.user); return u ? `<td><b>${esc(u.name)}</b><br><span class="xs muted">@${esc(u.handle)}${u.studentNo ? ' · ' + esc(u.studentNo) : ''}</span></td>` : '<td>—</td>'; };
-    return `<section class="card" id="kayitlar"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2>${appr ? 'Katılım istekleri' : 'Kayıt yanıtları'} <span class="muted">(${all.length})</span></h2><span class="small muted">${appr ? 'Onayladıkça kontenjan çubuğu dolar. ' : ''}Yalnızca düzenleyen topluluğun moderatör ve yöneticileri görür</span></div><div class="btn-row">${showAct && cnt.pending ? `<button class="btn btn-sm btn-primary" data-action="reg-ok-all" data-e="${e.id}">${icon('check', 'ico-sm')}Bekleyenleri onayla</button>` : ''}${all.length ? `<button class="btn btn-sm" data-action="form-export" data-id="${e.id}">${icon('download', 'ico-sm')}Excel’e indir</button>` : ''}</div></div>
+    const secs = K.eventMan(e, 'regs') ? '' : ' ve etkinlik ekibi';
+    return `<section class="card" id="kayitlar"><div class="card-head" style="flex-wrap:wrap;gap:10px"><div><h2>${appr ? 'Katılım istekleri' : 'Kayıt yanıtları'} <span class="muted">(${all.length})</span></h2><span class="small muted">${appr ? 'Onayladıkça kontenjan çubuğu dolar. ' : ''}Yalnızca düzenleyen topluluğun yetkilileri${secs} görür</span></div><div class="btn-row">${showAct && cnt.pending ? `<button class="btn btn-sm btn-primary" data-action="reg-ok-all" data-e="${e.id}">${icon('check', 'ico-sm')}Bekleyenleri onayla</button>` : ''}${all.length ? `<button class="btn btn-sm" data-action="form-export" data-id="${e.id}">${icon('download', 'ico-sm')}Excel’e indir</button>` : ''}</div></div>
       ${appr && all.length ? `<div class="reg-filter">${chips([['all', `Tümü · ${all.length}`], ['pending', `Bekleyen · ${cnt.pending}`], ['approved', `Onaylanan · ${cnt.approved}`], ['rejected', `Reddedilen · ${cnt.rejected}`]], f, 'reg-filter')}</div>` : ''}
       ${rs.length ? `<div class="table-wrap"><table class="resp-table"><thead><tr>${appr ? '<th>Durum</th>' : ''}${showAct ? '<th>İşlem</th>' : ''}${acct ? '<th>Hesap</th>' : ''}${cols.map(([, l]) => `<th>${esc(l)}${acct ? ' <span class="muted">(formda)</span>' : ''}</th>`).join('')}<th>Gönderim</th></tr></thead><tbody>${rs.map((r) => `<tr>${appr ? `<td><span class="badge ${REG[r.status || 'approved'][0]}">${REG[r.status || 'approved'][1]}</span></td>` : ''}${showAct ? `<td>${acts(r)}</td>` : ''}${acct ? who(r) : ''}${cols.map(([k]) => `<td>${esc(r.a[k] || '—')}</td>`).join('')}<td class="muted">${timeAgo(r.ts)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="card-pad muted small">${all.length ? 'Bu filtrede kayıt yok.' : appr ? 'Henüz katılım isteği yok. “Katılıyorum” diyenler burada onayına düşer.' : 'Henüz yanıt yok. Form doldurulunca burada listelenir.'}</div>`}</section>`;
+  }
+  // Etkinlik ekibi: herkes görür; topluluğun etkinlik yetkilileri lider ve moderatör, etkinlik lideri yalnızca moderatör seçer
+  const EV_ROLE = { lead: ['blue', 'Etkinlik lideri'], mod: ['', 'Etkinlik moderatörü'] };
+  function eventTeam(e) {
+    if (!LIVE) return '';
+    const list = ((state.eventStaff || {})[e.id] || []).filter((x) => U(x.user)), full = K.eventMan(e, 'event'), lead = full || K.eventRole(e) === 'lead';
+    if (!list.length && !lead) return '';
+    const rows = list.slice().sort((a, b) => (b.role === 'lead') - (a.role === 'lead')).map((x) => { const u = U(x.user), self = x.user === state.me; return `<div class="list-item">${avatar({ ...u, kind: 'user' }, 'md')}<a class="grow" style="min-width:0" href="${self ? '#/profil' : '#/kisi/' + esc(u.id)}"><b>${esc(u.name)}</b><span><span class="badge ${EV_ROLE[x.role][0]}">${EV_ROLE[x.role][1]}</span></span></a>${full || self || (lead && x.role === 'mod') ? `<button class="btn btn-sm btn-ghost" data-action="ev-staff-del" data-e="${e.id}" data-id="${esc(u.id)}" aria-label="${self ? 'Görevi bırak' : esc(u.name) + ' kişisini ekipten çıkar'}">${self ? 'Görevi bırak' : 'Çıkar'}</button>` : ''}</div>`; }).join('');
+    return `<section class="card"><div class="card-head"><div><h2>Etkinlik ekibi</h2>${lead ? '<span class="small muted">Lider etkinliği düzenler ve kayıtları onaylar; moderatör kayıtları onaylar. Yalnızca bu etkinlikte geçerlidir.</span>' : ''}</div></div>
+      ${rows ? `<div class="list" style="margin-top:6px">${rows}</div>` : ''}
+      ${lead ? `<form class="row card-pad" data-form="ev-staff" data-id="${e.id}" style="gap:8px;flex-wrap:wrap" novalidate><label class="sr-only" for="es-user">Kullanıcı adı</label><input class="input grow" id="es-user" name="username" maxlength="40" autocomplete="off" autocapitalize="none" placeholder="Topluluk üyesinin kullanıcı adı" style="min-width:180px"><label class="sr-only" for="es-role">Görev</label><select class="select" id="es-role" name="role" style="width:auto">${full ? '<option value="lead">Etkinlik lideri</option>' : ''}<option value="mod">Etkinlik moderatörü</option></select><button class="btn btn-primary">${icon('plus', 'ico-sm')}Ekle</button></form>` : ''}</section>`;
   }
   V.formColumns = formColumns;
   V.capBar = capBar;
@@ -696,7 +740,7 @@
           <div class="meta-line">${icon('users')}<span>Düzenleyen: ${eventOrganizers(e)}</span></div>
           ${socialLinks(e, true)}
           <div class="meta-line">${icon(K.membersOnly(e) ? 'lock' : 'globe')}<span>${K.membersOnly(e) ? `Yalnızca ${e.communities.map((id) => esc(C(id)?.name || '')).join(' ve ')} üyeleri katılabilir` : 'Herkes katılabilir'}</span></div>
-          <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:4px">${rsvpButtons(e, false)}<button class="btn" data-action="share-event" data-id="${e.id}">${icon('share', 'ico-sm')}Paylaş</button>${promoBtn('event', e.id, K.isAdmin() && K.canSeeResponses(e) && !K.isPast(e))}</div>
+          <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:4px">${rsvpButtons(e, false)}<button class="btn" data-action="share-event" data-id="${e.id}">${icon('share', 'ico-sm')}Paylaş</button>${promoBtn('event', e.id, K.eventCan(e, 'promo') && !K.isPast(e))}</div>
         </div>
       </section>
       <section class="card card-pad stack"><h2 style="font-size:16px">Etkinlik hakkında</h2><p>${esc(e.desc)}</p></section>
@@ -704,8 +748,9 @@
       ${ratingBlock(e)}
       ${eventFormCard(e)}
       ${eventResponses(e)}
+      ${eventTeam(e)}
       <section class="card card-pad stack">
-        <div class="row-between" style="flex-wrap:wrap;gap:8px"><h2 style="font-size:16px">Katılımcılar</h2>${K.canSeeResponses(e) || (K.siteAdmin() && e.srv) ? `<div class="btn-row">${window.Sync.onEvent(e.id) && !e.srv ? '' : `<button class="btn btn-sm btn-ghost" data-action="cap-edit" data-id="${e.id}">${icon('edit', 'ico-sm')}${e.srv ? 'Etkinliği düzenle' : 'Katılım ayarları'}</button>`}${e.srv && (e.mine || K.isAdmin() || K.siteAdmin()) ? `<button class="btn btn-sm btn-ghost" data-action="ev-delete" data-id="${e.id}">${icon('trash', 'ico-sm')}Sil</button>` : ''}${K.canSeeResponses(e) ? `<a class="btn btn-sm" href="#/yonetim?tab=formlar&ev=${e.id}">${icon('users', 'ico-sm')}Katılımcı listesi</a>` : ''}</div>` : ''}</div>
+        <div class="row-between" style="flex-wrap:wrap;gap:8px"><h2 style="font-size:16px">Katılımcılar</h2>${K.canSeeResponses(e) || K.eventCan(e, 'event') || K.eventCan(e, 'eventdel') || (K.can('content') && e.srv) ? `<div class="btn-row">${(window.Sync.onEvent(e.id) && !e.srv) || !(K.eventCan(e, 'event') || K.can('content')) ? '' : `<button class="btn btn-sm btn-ghost" data-action="cap-edit" data-id="${e.id}">${icon('edit', 'ico-sm')}${e.srv ? 'Etkinliği düzenle' : 'Katılım ayarları'}</button>`}${e.srv && ((e.mine && K.eventMan(e, 'event')) || K.eventCan(e, 'eventdel') || K.can('content')) ? `<button class="btn btn-sm btn-ghost" data-action="ev-delete" data-id="${e.id}">${icon('trash', 'ico-sm')}Sil</button>` : ''}${K.eventMan(e, 'regs') ? `<a class="btn btn-sm" href="#/yonetim?tab=formlar&ev=${e.id}">${icon('users', 'ico-sm')}Katılımcı listesi</a>` : ''}</div>` : ''}</div>
         ${capBar(e)}
         ${K.mode === 'account' ? '' : `<div class="row"><div class="av-stack">${attendees.map((u) => avatar({ ...u, kind: 'user' }, 'sm')).join('')}</div><span class="small muted">${esc(attendees[0].name)}, ${esc(attendees[1].name)} ve ${num(Math.max(0, e.going - 2))} kişi daha</span></div>`}
       </section>
@@ -721,7 +766,7 @@
     const pg = P(p.page) || { name: 'Sponsor', id: p.page };
     const st = { pending: ['amber', 'Onay bekliyor'], approved: ['green', 'Onaylandı'], rejected: ['', 'Reddedildi'] }[p.status] || ['', p.status];
     return `<div class="pledge-row">${avatar({ ...pg, kind: 'page' }, 'sm')}<div class="grow"><b>${esc(pg.name)}</b> · ${num(p.amount)} adet · ${esc(p.kind)}${withNeed ? `<span class="xs muted" style="display:block">${esc(C(n.community).name)} · ${esc(n.title)}</span>` : ''}${p.note ? `<span class="xs muted" style="display:block">“${esc(p.note)}”</span>` : ''}<span class="xs muted" style="display:block">${timeAgo(p.ts)}</span></div>`
-      + (p.status === 'approved' && K.manages(n.community) ? (p.rating ? `<span class="pledge-rate" title="${esc(p.rating.text || '')}">${starMeter(p.rating.stars)}<span class="xs muted">${esc(U(p.rating.by)?.name || 'Yetkili')} puanladı</span></span>` : `<button class="btn btn-sm" data-action="pledge-rate" data-need="${n.id}" data-id="${p.id}">${icon('star', 'ico-sm')}Sponsoru puanla</button>`) : '')
+      + (p.status === 'approved' && K.roleCan(n.community, 'rate') ? (p.rating ? `<span class="pledge-rate" title="${esc(p.rating.text || '')}">${starMeter(p.rating.stars)}<span class="xs muted">${esc(U(p.rating.by)?.name || 'Yetkili')} puanladı</span></span>` : `<button class="btn btn-sm" data-action="pledge-rate" data-need="${n.id}" data-id="${p.id}">${icon('star', 'ico-sm')}Sponsoru puanla</button>`) : '')
       + (p.status === 'pending' && K.canApproveSupport(n) ? `<div class="btn-row"><button class="btn btn-sm btn-primary" data-action="pledge-ok" data-need="${n.id}" data-id="${p.id}">${icon('check', 'ico-sm')}Teslim alındı · onayla</button><button class="btn btn-sm" data-action="pledge-no" data-need="${n.id}" data-id="${p.id}">Reddet</button></div>` : `<span class="badge ${st[0]}">${st[1]}${p.status === 'approved' && p.approved !== undefined && p.approved !== p.amount ? ` · ${num(p.approved)} adet` : ''}</span>`) + admBtns(p.id, 'ed', 'Desteği') + '</div>';
   }
   function needCard(n) {
@@ -759,7 +804,7 @@
     return {
       title: 'Sponsorlar',
       html: `
-      <div class="page-head"><div><h1>Sponsorlar ve sayfalar</h1><p>Topluluklar ihtiyaçlarını yayınlar, sponsorlar destek olur.</p></div>${K.isAdmin() ? `<button class="btn btn-primary" data-action="compose" data-type="sponsor">${icon('plus')}İhtiyaç yayınla</button>` : ''}</div>
+      <div class="page-head"><div><h1>Sponsorlar ve sayfalar</h1><p>Topluluklar ihtiyaçlarını yayınlar, sponsorlar destek olur.</p></div>${K.commsFor('need').length ? `<button class="btn btn-primary" data-action="compose" data-type="sponsor">${icon('plus')}İhtiyaç yayınla</button>` : ''}</div>
       ${K.isBrand() ? `<div class="callout">${icon('building')}<span><b>${esc((P(K.BRAND_PAGE) || {}).name || '')}</b> sayfası adına görüntülüyorsun. “Destek ol” ile toplulukların ihtiyaçlarını karşılayabilirsin; topluluk yöneticisi teslim alıp onaylayınca çubuk ilerler.</span></div>` : ''}
       <section class="card" style="overflow:hidden">${tabs([['ihtiyaclar', 'Açık ihtiyaçlar'], ['markalar', 'Sponsorlar'], ...(seesActivity ? [['aktiflik', 'Topluluk aktifliği']] : []), ...(K.isBrand() ? [['destekler', 'Desteklerim'], ['reklamlar', 'Reklamlarım']] : [])], tab, '#/sponsorlar')}</section>
       ${tab === 'aktiflik' ? activityTable() : tab === 'reklamlar' && K.isBrand() ? myAds() : tab === 'markalar'
@@ -832,7 +877,11 @@
       const posts = state.posts.filter((x) => x.author.kind === 'page' && x.author.id === p.id), ads = state.ads.filter((a) => a.page === p.id);
       const sum = (l, k) => l.reduce((t, x) => t + (+x[k] || 0), 0), ok = state.needs.flatMap((n) => n.pledges || []).filter((x) => x.page === p.id && x.status === 'approved');
       body = `<div class="stat-grid">${[['Takipçi', p.followers], ['Gönderi', posts.length], ['Beğeni', sum(posts, 'likes')], ['Reklam gösterimi', sum(ads, 'views')], ['Reklam tıklaması', sum(ads, 'clicks')], ['Onaylı destek', ok.length], ['Açık ilan', state.listings.filter((l) => l.page === p.id && l.deadline > Date.now()).length]].map(([l, v]) => `<div class="card stat"><div class="label">${l}</div><div class="value">${num(v)}</div></div>`).join('')}</div>
-        <section class="card card-pad stack"><h2 style="font-size:16px">Sayfanı yönet</h2><div class="btn-row"><button class="btn" data-action="page-edit">${icon('edit', 'ico-sm')}Bilgileri düzenle</button><a class="btn" href="#/sponsorlar?tab=reklamlar">${icon('megaphone', 'ico-sm')}Reklamlarım</a><a class="btn" href="#/ilanlar?tab=benim">${icon('briefcase', 'ico-sm')}İlanlarım</a><a class="btn" href="#/sponsorlar">${icon('gift', 'ico-sm')}Açık ihtiyaçlar</a></div></section>`;
+        <section class="card card-pad stack"><h2 style="font-size:16px">Sayfanı yönet</h2><div class="btn-row"><button class="btn" data-action="page-edit">${icon('edit', 'ico-sm')}Bilgileri düzenle</button><a class="btn" href="#/sponsorlar?tab=reklamlar">${icon('megaphone', 'ico-sm')}Reklamlarım</a><a class="btn" href="#/ilanlar?tab=benim">${icon('briefcase', 'ico-sm')}İlanlarım</a><a class="btn" href="#/sponsorlar">${icon('gift', 'ico-sm')}Açık ihtiyaçlar</a></div></section>
+        <section class="card"><div class="card-head"><div><h2>Paylaşımlarını kimler düzenleyebilir?</h2><span class="small muted">Sen her zaman düzenlersin. Eklediklerin yalnızca düzeltir; yeni paylaşım yapamaz, silemez.</span></div></div>
+          ${p.editors.length ? `<div class="list" style="margin-top:6px">${p.editors.filter(U).map((id) => { const u = U(id); return `<div class="list-item">${avatar({ ...u, kind: 'user' }, 'md')}<a class="grow" href="#/kisi/${esc(id)}"><b>${esc(u.name)}</b><span>@${esc(u.handle || '')}</span></a><button class="btn btn-sm btn-ghost" data-action="page-editor-del" data-id="${esc(id)}" aria-label="${esc(u.name)} kişisini çıkar">Çıkar</button></div>`; }).join('')}</div>` : ''}
+          <div class="card-pad stack"><form class="row" data-form="page-editor" style="gap:8px;flex-wrap:wrap" novalidate><label class="sr-only" for="pe-user">Kullanıcı adı</label><input class="input grow" id="pe-user" name="username" maxlength="40" autocomplete="off" autocapitalize="none" placeholder="Görevlendireceğin kişinin kullanıcı adı" style="min-width:180px"><button class="btn btn-primary">${icon('plus', 'ico-sm')}Görevlendir</button></form>
+          <div class="setting-row"><div><b>Desteklediğim toplulukların yöneticileri</b><span class="muted">Onaylanmış desteğin olan topluluğun danışmanı ve lideri de düzenleyebilir.</span></div><label class="switch"><input type="checkbox" data-change="page-comm" ${p.commEdit ? 'checked' : ''} aria-label="Desteklediğim toplulukların yöneticileri düzenleyebilsin"><span></span></label></div></div></section>`;
     } else if (tab === 'istatistik' && own) {
       const st = p.stats;
       body = `<div class="stat-grid">
@@ -889,8 +938,8 @@
         ${x.keys && last ? `<div class="row card-pad" style="gap:8px;justify-content:center">${pg(x.page - 1, 'Önceki', !x.page)}<span class="small muted">${x.page + 1} / ${last + 1}</span>${pg(x.page + 1, 'Sonraki', x.page >= last)}</div>` : ''}</section>`;
     } else {
       const q = lower(UI.memberQ);
-      const admin = K.isAdmin();
-      if (admin && !K.MANAGED.includes(UI.adminComm)) UI.adminComm = K.MANAGED[0];
+      const lead = K.commsFor('mod'), admin = lead.length > 0;
+      if (admin && !lead.includes(UI.adminComm)) UI.adminComm = lead[0];
       const comm = admin ? C(UI.adminComm) : null;
       const roleOf = (id) => { for (const c of Object.values(state.communities)) { if (c.admins.includes(id)) return ['Yönetici', 'amber', c.name]; } for (const c of Object.values(state.communities)) { if (c.moderators.includes(id)) return ['Moderatör', 'cyan', c.name]; } return ['Üye', '', '']; };
       const roleCtl = (u) => {
@@ -900,7 +949,7 @@
       };
       const list = Object.values(state.users).filter((u) => !q || lower(u.name + ' ' + u.city).includes(q));
       body = `<section class="card"><div class="card-pad stack" style="padding-bottom:8px"><form class="top-search" style="max-width:none;margin:0" data-form="noop" role="search">${icon('search')}<input type="search" id="member-q" value="${esc(UI.memberQ)}" placeholder="Üyelerde ara…" aria-label="Üyelerde ara" autocomplete="off"></form>
-          ${admin ? `<div class="role-bar">${icon('shield', 'ico-sm')}<span>Yetki verdiğin topluluk</span><label class="sr-only" for="admin-comm">Topluluk</label><select class="select" id="admin-comm" data-change="admin-comm" style="width:auto">${K.MANAGED.map((id) => `<option value="${id}" ${UI.adminComm === id ? 'selected' : ''}>${esc(C(id).name)}</option>`).join('')}</select><span class="xs muted">Üyeyi moderatör yapınca gönderileri kaldırabilir, etkinlik oluşturabilir ve şikâyetleri inceler.</span></div>` : ''}</div>
+          ${admin ? `<div class="role-bar">${icon('shield', 'ico-sm')}<span>Yetki verdiğin topluluk</span><label class="sr-only" for="admin-comm">Topluluk</label><select class="select" id="admin-comm" data-change="admin-comm" style="width:auto">${lead.map((id) => `<option value="${id}" ${UI.adminComm === id ? 'selected' : ''}>${esc(C(id).name)}</option>`).join('')}</select><span class="xs muted">Üyeyi moderatör yapınca gönderileri kaldırabilir, etkinlik oluşturabilir ve şikâyetleri inceler.</span></div>` : ''}</div>
         <div class="list" id="member-list">${list.map((u) => { const where = roleOf(u.id)[2]; return `<div class="list-item">${avatar({ ...u, kind: 'user' }, 'md')}<a class="grow" href="${u.id === state.me ? '#/profil' : '#/kisi/' + u.id}"><b>${esc(u.name)}${u.id === state.me ? ' (sen)' : ''}</b><span>${esc(u.city)}${where ? ' · ' + esc(where) : ''}</span></a><div class="btn-row">${roleCtl(u)}${followBtn(u.id)}</div></div>`; }).join('') || '<div class="list-item muted">Sonuç yok.</div>'}</div></section>`;
     }
     const T = [['takipciler', `Takipçiler (${cn.followers.length})`], ['takip', `Takip edilenler (${cn.friends.length})`], ...(invites.length ? [['davetler', `Topluluk davetleri (${invites.length})`]] : []), ...(sugg ? [['oneriler', 'Öneriler']] : []), ['liste', 'Üye listesi']];
@@ -1053,7 +1102,8 @@
     let body = '';
     if (tab === 'gonderiler') body = posts.length ? posts.map(postCard).join('') : `<div class="card">${empty('layers', 'Henüz gönderi yok', self ? 'İlk paylaşımını yap!' : 'Bu kişi henüz paylaşım yapmadı.', self ? `<button class="btn btn-primary" data-action="compose">Gönderi oluştur</button>` : '')}</div>`;
     else if (tab === 'hakkinda') body = `<section class="card card-pad stack"><h2 style="font-size:16px">Hakkında</h2><p>${esc(u.bio || '')}</p>${u.dept ? `<div class="meta-line">${icon('school')}${esc(u.dept)}</div>` : ''}${u.grad ? `<div class="meta-line">${icon('school')}Mezun${u.gradYear ? ` (${esc(u.gradYear)})` : ''}</div>` : ''}<div class="meta-line">${icon('pin')}${esc(u.city)}</div>${u.title ? `<div class="meta-line">${icon('shield')}${esc(u.title)}</div>` : ''}<div class="meta-line">${icon('clock')}${u.joined || !LIVE ? esc(u.joined || '2023') + ' yılından beri üye' : 'Ustaworld üyesi'}</div>${privateInfo(u, self)}${(() => { const assigned = (u.tags || []).map(T).filter(Boolean); const own = self ? state.followedTags.filter((id) => !(u.tags || []).includes(id)).map(T).filter(Boolean) : []; return assigned.length || own.length ? `<h3 style="font-size:15px;margin-top:8px">Etiketler</h3>${assigned.length ? `<div class="stack" style="gap:6px"><span class="xs muted">Topluluk liderinin atadığı</span><div class="tag-row">${assigned.map((t) => tagChip(t)).join('')}</div></div>` : ''}${own.length ? `<div class="stack" style="gap:6px"><span class="xs muted">Kendi seçtiğin ilgi alanları</span><div class="tag-row">${own.map((t) => tagChip(t)).join('')}</div></div>` : ''}` : ''; })()}${(() => { const pj = (state.projects || []).filter((x) => x.members.includes(u.id)); return pj.length ? `<h3 style="font-size:15px;margin-top:8px">Projeler</h3><div class="stack">${pj.map((x) => `<a class="row" href="#/proje/${x.id}"><span class="av av-sm sq tpl-ic">${icon('layers', 'ico-sm')}</span><b class="small grow">${esc(x.title)}</b>${x.owner === u.id ? '<span class="badge amber">Proje lideri</span>' : '<span class="badge">Üye</span>'}</a>`).join('')}</div>` : ''; })()}<h3 style="font-size:15px;margin-top:8px">Topluluklar</h3><div class="stack">${myComms.map((c) => `<a class="row" href="#/topluluk/${c.id}">${avatar({ ...c, kind: 'community' }, 'sm')}<b class="small">${esc(c.name)}</b></a>`).join('') || '<span class="muted small">—</span>'}</div>${self ? `<div class="callout">${icon('eye')}<span>Profil görünürlüğün: <b>${esc(state.privacy.visibility)}</b>. <a class="link" href="#/ayarlar">Değiştir</a></span></div>` : ''}</section>`;
-    else if (tab === 'fotograflar') { const imgs = posts.flatMap((p) => p.media.map((m, i) => ({ m, p, i }))); body = imgs.length ? `<div class="gallery">${imgs.map(({ m, p, i }) => `<button class="tile" data-action="lightbox" data-post="${p.id}" data-i="${i}" aria-label="Görseli büyüt">${media(m)}</button>`).join('')}</div>` : `<div class="card">${empty('image', 'Fotoğraf yok', 'Paylaşılan fotoğraflar burada görünür.')}</div>`; }
+    if (tab === 'hakkinda' && self && !K.isBrand()) body += interestCard(posts);
+    if (tab === 'fotograflar') { const imgs = posts.flatMap((p) => p.media.map((m, i) => ({ m, p, i }))); body = imgs.length ? `<div class="gallery">${imgs.map(({ m, p, i }) => `<button class="tile" data-action="lightbox" data-post="${p.id}" data-i="${i}" aria-label="Görseli büyüt">${media(m)}</button>`).join('')}</div>` : `<div class="card">${empty('image', 'Fotoğraf yok', 'Paylaşılan fotoğraflar burada görünür.')}</div>`; }
     else if (tab === 'etkinlikler') { const evs = self ? state.events.filter((e) => e.attending || e.interested) : LIVE ? state.events.filter((e) => (u.events || []).includes(e.id)) : state.events.slice(0, 2); body = `<section class="card"><div class="list">${evs.map((e) => `<a class="event-row" href="#/etkinlik/${e.id}">${dateBlock(e.start)}<span class="grow"><b style="display:block">${esc(e.title)}</b><span class="small muted">${esc(e.location)}</span></span>${!self && LIVE ? '' : e.attending ? '<span class="badge green">Katılıyor</span>' : e.interested ? '<span class="badge blue">İlgileniyor</span>' : ''}</a>`).join('') || `<div class="list-item muted">${!self && LIVE && !u.open ? 'Bu kişinin etkinlikleri gizli.' : 'Etkinlik yok.'}</div>`}</div></section>`; }
     else if (tab === 'belgeler') body = docsTab(u, self);
     return {
@@ -1227,12 +1277,12 @@
   /* ---------- yönetim paneli ---------- */
   /* ---------- yönetim sayfası ile yönetici panelinin ortak bölümleri ---------- */
   const appInfo = (rows) => `<dl class="app-info">${rows.filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>`;
-  const appBtns = (attr, admin) => !admin ? '<span class="badge">Onay lider tarafından verilir</span>' : `<div class="btn-row"><button class="btn btn-sm btn-primary" data-action="member-req" ${attr} data-ok="1">${icon('check', 'ico-sm')}Onayla</button><button class="btn btn-sm" data-action="member-req" ${attr}>Reddet</button></div>`;
+  const appBtns = (attr, admin) => !admin ? '<span class="badge">Onaylama yetkin yok</span>' : `<div class="btn-row"><button class="btn btn-sm btn-primary" data-action="member-req" ${attr} data-ok="1">${icon('check', 'ico-sm')}Onayla</button><button class="btn btn-sm" data-action="member-req" ${attr}>Reddet</button></div>`;
   const appItem = (av, name, club, ts, rows, note, attr, admin) => `<div class="list-item app-item">${av}<div class="grow stack" style="gap:8px"><div class="row" style="gap:8px;flex-wrap:wrap"><b>${name}</b><span class="badge blue">${esc(C(club).name)}</span><span class="xs muted">${timeAgo(ts)}</span></div>${appInfo(rows)}${note ? `<p class="app-note">${esc(note)}</p>` : ''}</div>${appBtns(attr, admin)}</div>`;
   const appGrad = (g, srv) => (!g ? '' : srv ? ' <span class="badge amber">Mezun · beyan, doğrulanmadı</span>' : ' <span class="badge purple">Mezun · site yöneticisi doğruladı</span>');
   // Sunucudaki üyelik istekleri; data-i dizideki yerdir (member-req)
   const requestRows = (cid) => {
-    return state.memberRequests.map((x, i) => [x, i]).filter(([x]) => x.stage !== 'site' && (!cid || x.community === cid)).map(([x, i]) => { const u = U(x.user); return appItem(avatar({ ...u, kind: 'user' }, 'md'), `<a href="#/kisi/${u.id}">${esc(u.name)}</a>` + appGrad(x.grad, x.srv), x.community, x.ts, [['Kullanıcı adı', '@' + u.handle], ['Okul / bölüm', x.dept], x.grad ? ['Mezuniyet yılı', x.gradYear] : ['Öğrenci no', x.studentNo], ['Şehir', u.city]], u.bio, `data-i="${i}"`, K.isAdmin()); });
+    return state.memberRequests.map((x, i) => [x, i]).filter(([x]) => x.stage !== 'site' && (!cid || x.community === cid)).map(([x, i]) => { const u = U(x.user); return appItem(avatar({ ...u, kind: 'user' }, 'md'), `<a href="#/kisi/${u.id}">${esc(u.name)}</a>` + appGrad(x.grad, x.srv), x.community, x.ts, [['Kullanıcı adı', '@' + u.handle], ['Okul / bölüm', x.dept], x.grad ? ['Mezuniyet yılı', x.gradYear] : ['Öğrenci no', x.studentNo], ['Şehir', u.city]], u.bio, `data-i="${i}"`, K.roleCan(x.community, 'members')); });
   };
   const pendingRegs = (e) => (e.responses || []).filter((y) => y.status === 'pending').length;
   const pendingOf = (cid) => state.memberRequests.filter((x) => x.stage !== 'site' && x.community === cid).length + state.events.filter((e) => e.communities.includes(cid)).reduce((t, e) => t + pendingRegs(e), 0);
@@ -1267,11 +1317,16 @@
       return { title: 'Yönetim', html: `<div class="page-head"><div><h1>${K.manageLabel()}</h1><p>Moderatör ve topluluk yöneticilerine özel alan.</p></div></div><div class="card">${empty('shield', 'Bu alan için yetkin yok', LIVE ? 'Bir topluluğun moderatörü ya da yöneticisi olduğunda burası açılır.' : 'Demoda rolünü değiştirerek paneli inceleyebilirsin.', LIVE ? '' : `<div class="btn-row" style="justify-content:center"><button class="btn btn-primary" data-action="set-role" data-role="yonetici">Yönetici olarak gör</button><button class="btn" data-action="set-role" data-role="moderator">Moderatör olarak gör</button></div>`)}</div>` };
     }
     const admin = K.isAdmin();
-    const tab = (r.q.get('tab') === 'departmanlar' ? '' : r.q.get('tab')) || 'genel';
-    const T = [['genel', 'Genel bakış'], ['moderasyon', 'Moderasyon'], ['uyelik', 'Üyelik istekleri'], ['formlar', 'Formlar & kayıtlar'], ['destekler', `Sponsor destekleri${admin ? (() => { const k = state.needs.filter((n) => K.MANAGED.includes(n.community)).reduce((t, n) => t + K.pendingPledges(n).length, 0); return k ? ' (' + k + ')' : ''; })() : ''}`], ...(admin ? [['ayarlar', 'Topluluk ayarları'], ['etiketler', 'Etiketler'], ['moderatorler', 'Moderatörler']] : []), ['geribildirim', 'Site yönetimine yaz'], ['kayitlar', 'Denetim kayıtları']];
-    if (!K.MANAGED.includes(UI.adminComm)) UI.adminComm = K.MANAGED[0];
+    // Yetki isteyen sekmeler: yalnızca o yetkisi olan topluluklar seçilebilir
+    const NEEDS = { moderasyon: ['report'], ayarlar: ['posting'], etiketler: ['tags'], moderatorler: ['mod', 'lead'] };
+    const pick = (t) => K.MANAGED.filter((id) => !NEEDS[t] || NEEDS[t].some((p) => K.roleCan(id, p)));
+    let tab = (r.q.get('tab') === 'departmanlar' ? '' : r.q.get('tab')) || 'genel';
+    if (!pick(tab).length) tab = 'genel';
+    const comms = pick(tab);
+    const T = [['genel', 'Genel bakış'], ['moderasyon', 'Moderasyon'], ['uyelik', 'Üyelik istekleri'], ['formlar', 'Formlar & kayıtlar'], ['destekler', `Sponsor destekleri${admin ? (() => { const k = state.needs.filter((n) => K.MANAGED.includes(n.community)).reduce((t, n) => t + K.pendingPledges(n).length, 0); return k ? ' (' + k + ')' : ''; })() : ''}`], ['ayarlar', 'Topluluk ayarları'], ['etiketler', 'Etiketler'], ['moderatorler', 'Moderatörler'], ['geribildirim', 'Site yönetimine yaz'], ['kayitlar', 'Denetim kayıtları']].filter(([k]) => pick(k).length);
+    if (!comms.includes(UI.adminComm)) UI.adminComm = comms[0];
     const comm = C(UI.adminComm);
-    const commSel = `<label class="sr-only" for="admin-comm">Topluluk</label><select class="select" id="admin-comm" data-change="admin-comm" style="width:auto">${K.MANAGED.map((id) => `<option value="${id}" ${UI.adminComm === id ? 'selected' : ''}>${esc(C(id).name)}</option>`).join('')}</select>`;
+    const commSel = `<label class="sr-only" for="admin-comm">Topluluk</label><select class="select" id="admin-comm" data-change="admin-comm" style="width:auto">${comms.map((id) => `<option value="${id}" ${UI.adminComm === id ? 'selected' : ''}>${esc(C(id).name)}</option>`).join('')}</select>`;
     let body = '';
     if (tab === 'genel') {
       // Gerçek hesapta sayılar gerçek gönderi, üyelik ve kayıtlardan hesaplanır; demoda örnek değerler gösterilir
@@ -1322,16 +1377,16 @@
       const apps = K.readApps().filter((a) => C(a.club));
       const pending = apps.filter((a) => a.status === 'pending').sort((a, b) => b.ts - a.ts);
       const decided = apps.filter((a) => a.status !== 'pending').sort((a, b) => (b.decided || 0) - (a.decided || 0)).slice(0, 5);
-      const rowsA = pending.map((a) => appItem(avatar({ name: a.name, hue: 5, kind: 'user' }, 'md'), esc(a.name) + ' <span class="badge green">Yeni kayıt</span>' + appGrad(a.grad), a.club, a.ts, [['Kullanıcı adı', '@' + a.username], ['E-posta', a.email], ['Okul / bölüm', a.dept], a.grad ? ['Mezuniyet yılı', a.gradYear] : ['Öğrenci no', a.studentNo], ['Şehir', a.city]], a.note, `data-app="${esc(a.id)}"`, admin));
+      const rowsA = pending.map((a) => appItem(avatar({ name: a.name, hue: 5, kind: 'user' }, 'md'), esc(a.name) + ' <span class="badge green">Yeni kayıt</span>' + appGrad(a.grad), a.club, a.ts, [['Kullanıcı adı', '@' + a.username], ['E-posta', a.email], ['Okul / bölüm', a.dept], a.grad ? ['Mezuniyet yılı', a.gradYear] : ['Öğrenci no', a.studentNo], ['Şehir', a.city]], a.note, `data-app="${esc(a.id)}"`, K.roleCan(a.club, 'members')));
       const rowsS = requestRows('');
       const total = rowsA.length + rowsS.length;
-      body = `<section class="card"><div class="card-head"><h2>Üyelik başvuruları</h2><span class="small muted">${total ? total + ' bekleyen başvuru · ' + (admin ? 'onaylarken üyeye etiket atarsın' : 'onay kulüp liderinde') : 'Kayıtta kulüp seçen üyeler burada listelenir'}</span></div><div class="list" style="margin-top:6px">${total ? rowsA.join('') + rowsS.join('') : '<div class="list-item muted">Bekleyen başvuru yok.</div>'}</div></section>
+      body = `<section class="card"><div class="card-head"><h2>Üyelik başvuruları</h2><span class="small muted">${total ? total + ' bekleyen başvuru · ' + (K.commsFor('members').length ? 'onaylarken üyeye etiket atayabilirsin' : 'onay kulüp liderinde') : 'Kayıtta kulüp seçen üyeler burada listelenir'}</span></div><div class="list" style="margin-top:6px">${total ? rowsA.join('') + rowsS.join('') : '<div class="list-item muted">Bekleyen başvuru yok.</div>'}</div></section>
         ${decided.length ? `<section class="card"><div class="card-head"><h2>Son kararlar</h2></div><div class="list" style="margin-top:6px">${decided.map((a) => `<div class="list-item">${avatar({ name: a.name, hue: 5, kind: 'user' }, 'sm')}<span class="grow"><b>${esc(a.name)}</b> · ${esc(C(a.club).name)}</span><span class="badge ${a.status === 'approved' ? 'green' : ''}">${a.status === 'approved' ? 'Onaylandı' : 'Reddedildi'}</span></div>`).join('')}</div></section>` : ''}`;
     } else if (tab === 'destekler') {
       const rows = state.needs.filter((n) => K.MANAGED.includes(n.community)).flatMap((n) => (n.pledges || []).map((p) => ({ n, p })));
       const pend = rows.filter((x) => x.p.status === 'pending').sort((a, b) => a.p.ts - b.p.ts);
       const done = rows.filter((x) => x.p.status !== 'pending').sort((a, b) => (b.p.decided || b.p.ts) - (a.p.decided || a.p.ts));
-      body = `<p class="callout pad-x">${icon('gift')}<span>Sponsor “Destek ol” dediğinde destek burada bekler. ${admin ? 'Teslim aldığında onayla; karşılanma çubuğu ve kota yalnızca onaylanan destekle ilerler.' : 'Onayı topluluk lideri verir.'} Onaylanan destekten sonra lider ya da moderatör <b>sponsoru puanlar</b>; puan sponsorun sayfasında görünür.</span></p>
+      body = `<p class="callout pad-x">${icon('gift')}<span>Sponsor “Destek ol” dediğinde destek burada bekler. ${K.commsFor('need').length ? 'Teslim aldığında onayla; karşılanma çubuğu ve kota yalnızca onaylanan destekle ilerler.' : 'Onayı topluluk lideri verir.'} Onaylanan destekten sonra lider ya da moderatör <b>sponsoru puanlar</b>; puan sponsorun sayfasında görünür.</span></p>
         <section class="card"><div class="card-head"><h2>Onay bekleyen destekler <span class="muted small">(${pend.length})</span></h2></div><div class="list pledge-list" style="margin-top:6px">${pend.map(({ n, p }) => pledgeRow(n, p, true)).join('') || `<div class="list-item muted">Bekleyen destek yok.</div>`}</div></section>
         ${done.length ? `<section class="card"><div class="card-head"><h2>Sonuçlanan destekler</h2></div><div class="list pledge-list" style="margin-top:6px">${done.map(({ n, p }) => pledgeRow(n, p, true)).join('')}</div></section>` : ''}`;
     } else if (tab === 'moderatorler') {
@@ -1340,12 +1395,13 @@
       const cands = (comm.roster ? comm.roster.map(U).filter(Boolean) : Object.values(state.users)).filter((u) => !comm.moderators.includes(u.id) && u.id !== state.me);
       const acs = (state.academics || []).filter((a) => a.communities.includes(comm.id));
       body = `<div class="row pad-x">${commSel}</div>
-        <section class="card"><div class="card-head"><h2>${esc(comm.name)} · ekip</h2></div><div class="list" style="margin-top:6px">${mods.map((u) => `<div class="list-item">${avatar({ ...u, kind: 'user' }, 'md')}<span class="grow"><b>${esc(u.name)}</b><span>${comm.admins.includes(u.id) ? 'Lider · akademisyen atadı' : 'Moderatör'}${u.studentNo ? ' · öğr. no ' + esc(u.studentNo) : ''}</span></span><div class="btn-row">${comm.admins.includes(u.id) ? '<span class="badge amber">Lider</span>' : `<button class="btn btn-sm" data-action="mod-remove" data-id="${u.id}">Yetkiyi kaldır</button>`}</div></div>`).join('')}</div></section>
-        <section class="card card-pad stack"><div><h2 style="font-size:16px">Moderatör ata</h2><p class="small muted" style="margin:0">Lider kendi moderatörlerini seçer. Lideri, topluluğun danışman akademisyeni öğrenci numarasıyla atar${acs.length ? ` (${acs.map((a) => esc(a.title + ' ' + a.name)).join(', ')})` : ''}.</p></div><form class="row" style="flex-wrap:wrap" data-form="assign-mod"><label class="sr-only" for="mod-user">Üye</label><select class="select grow" id="mod-user" name="user" style="min-width:200px">${cands.map((u) => `<option value="${u.id}">${esc(u.name)}${u.studentNo ? ' · ' + esc(u.studentNo) : ''}</option>`).join('')}</select><button class="btn btn-primary">${icon('shield', 'ico-sm')}Moderatör yap</button></form></section>`;
-    } else if (tab === 'etiketler' && admin) {
+        <section class="card"><div class="card-head"><h2>${esc(comm.name)} · ekip</h2></div><div class="list" style="margin-top:6px">${mods.map((u) => `<div class="list-item">${avatar({ ...u, kind: 'user' }, 'md')}<span class="grow"><b>${esc(u.name)}</b><span>${comm.admins.includes(u.id) ? 'Lider · akademisyen atadı' : 'Moderatör'}${u.studentNo ? ' · öğr. no ' + esc(u.studentNo) : ''}</span></span><div class="btn-row">${comm.admins.includes(u.id) ? '<span class="badge amber">Lider</span>' : K.roleCan(comm.id, 'mod') ? `<button class="btn btn-sm" data-action="mod-remove" data-id="${u.id}">Yetkiyi kaldır</button>` : '<span class="badge">Moderatör</span>'}</div></div>`).join('')}</div></section>
+        ${K.roleCan(comm.id, 'lead') && !K.isAcademic() ? `<section class="card card-pad stack"><h2 style="font-size:16px">Lider ata</h2><form class="lead-form" data-form="lead-assign" data-id="${comm.id}" novalidate><label class="label" for="ml-no">Öğrenci numarası</label><div class="row" style="gap:8px;flex-wrap:wrap"><input class="input grow" id="ml-no" name="no" maxlength="15" inputmode="numeric" autocomplete="off" placeholder="Ör. 21360890" style="min-width:180px"><button class="btn">Lider yap</button></div><span class="xs muted">Önce kişiyi gösterip onayını isteriz. Eski lider moderatör olarak kalır.</span></form></section>` : ''}${!K.roleCan(comm.id, 'mod') ? '' : `
+        <section class="card card-pad stack"><div><h2 style="font-size:16px">Moderatör ata</h2><p class="small muted" style="margin:0">Lider kendi moderatörlerini seçer. Lideri, topluluğun danışman akademisyeni öğrenci numarasıyla atar${acs.length ? ` (${acs.map((a) => esc(a.title + ' ' + a.name)).join(', ')})` : ''}.</p></div><form class="row" style="flex-wrap:wrap" data-form="assign-mod"><label class="sr-only" for="mod-user">Üye</label><select class="select grow" id="mod-user" name="user" style="min-width:200px">${cands.map((u) => `<option value="${u.id}">${esc(u.name)}${u.studentNo ? ' · ' + esc(u.studentNo) : ''}</option>`).join('')}</select><button class="btn btn-primary">${icon('shield', 'ico-sm')}Moderatör yap</button></form></section>`}`;
+    } else if (tab === 'etiketler') {
       const SW = ['#437EF5', '#9970F5', '#E0579A', '#F46767', '#F08A24', '#D9A400', '#2FA36B', '#14A3B8'];
-      const mine = state.tags.filter((t) => K.MANAGED.includes(t.community));
-      const others = state.tags.filter((t) => !K.MANAGED.includes(t.community));
+      const mine = state.tags.filter((t) => comms.includes(t.community));
+      const others = state.tags.filter((t) => !comms.includes(t.community));
       const usage = (t) => state.listings.filter((l) => l.tags.includes(t.id)).length;
       body = `<section class="card card-pad stack">
           <div class="row-between" style="flex-wrap:wrap;gap:8px"><div><h2 style="font-size:16px">Yeni etiket</h2><p class="small muted" style="margin:0">Sponsorlar ilan verirken etiket seçer; üyeler ilanları etiketlere göre filtreler. Böylece ilan doğru kişilere ulaşır.</p></div>${commSel}</div>
@@ -1381,10 +1437,10 @@
           <section class="card"><div class="card-head" style="flex-wrap:wrap;gap:8px"><div><h2>Etkinlik kayıtları</h2><span class="small muted">Katılım isteklerini onayla, kayıtları takip et, Excel’e indir</span></div></div>
             <div class="list" style="margin-top:6px">${evs.length ? evs.map(row).join('') : `<div class="list-item muted small">${esc(comm.name)} için etkinlik yok.</div>`}</div></section>
           ${rep}
-          <section class="card"><div class="card-head" style="flex-wrap:wrap;gap:8px"><div><h2>Form şablonları</h2><span class="small muted">Kaydettiğin şablonlar etkinlik oluştururken “Şablondan başlat” listesinde çıkar</span></div><button class="btn btn-sm btn-primary" data-action="tpl-new">${icon('plus', 'ico-sm')}Yeni şablon</button></div>
-            <div class="list" style="margin-top:6px">${tpls.length ? tpls.map((t) => `<div class="list-item"><span class="av av-md sq tpl-ic">${icon('file')}</span><span class="grow" style="min-width:0"><b>${esc(t.name)}</b><span>${t.questions.length} soru${t.fields.length ? ' · ' + t.fields.map((k) => esc(K.FORM_FIELDS[k] || '')).join(', ') : ''}</span></span><div class="btn-row"><button class="btn btn-sm" data-action="tpl-edit" data-id="${t.id}">${icon('edit', 'ico-sm')}Düzenle</button><button class="btn btn-sm btn-ghost" data-action="tpl-del" data-id="${t.id}" aria-label="${esc(t.name)} şablonunu sil">${icon('trash', 'ico-sm')}</button></div></div>`).join('') : `<div class="list-item muted small">Henüz kayıtlı şablon yok. Hazır şablonlar (kamp, atölye, gönüllülük) her zaman kullanılabilir.</div>`}</div></section>`;
+          <section class="card"><div class="card-head" style="flex-wrap:wrap;gap:8px"><div><h2>Form şablonları</h2><span class="small muted">Kaydettiğin şablonlar etkinlik oluştururken “Şablondan başlat” listesinde çıkar</span></div>${K.roleCan(comm.id, 'event') ? `<button class="btn btn-sm btn-primary" data-action="tpl-new">${icon('plus', 'ico-sm')}Yeni şablon</button>` : ''}</div>
+            <div class="list" style="margin-top:6px">${tpls.length ? tpls.map((t) => `<div class="list-item"><span class="av av-md sq tpl-ic">${icon('file')}</span><span class="grow" style="min-width:0"><b>${esc(t.name)}</b><span>${t.questions.length} soru${t.fields.length ? ' · ' + t.fields.map((k) => esc(K.FORM_FIELDS[k] || '')).join(', ') : ''}</span></span>${K.roleCan(comm.id, 'event') ? `<div class="btn-row"><button class="btn btn-sm" data-action="tpl-edit" data-id="${t.id}">${icon('edit', 'ico-sm')}Düzenle</button><button class="btn btn-sm btn-ghost" data-action="tpl-del" data-id="${t.id}" aria-label="${esc(t.name)} şablonunu sil">${icon('trash', 'ico-sm')}</button></div>` : ''}</div>`).join('') : `<div class="list-item muted small">Henüz kayıtlı şablon yok. Hazır şablonlar (kamp, atölye, gönüllülük) her zaman kullanılabilir.</div>`}</div></section>`;
       }
-    } else if (tab === 'ayarlar' && admin) {
+    } else if (tab === 'ayarlar') {
       const on = comm.memberPosts !== false;
       body = `<div class="row pad-x">${commSel}</div>
         <section class="card card-pad stack"><h2 style="font-size:16px">${esc(comm.name)} · paylaşım izinleri</h2>
@@ -1407,7 +1463,7 @@
     }
     return {
       title: 'Yönetim', layout: 'wide',
-      html: `<div class="page-head"><div><h1>${K.manageLabel()}</h1><p>${K.isAcademic() ? 'Akademisyen · topluluk yöneticisi' : admin ? 'Topluluk yöneticisi' : 'Topluluk moderatörü'} · ${K.MANAGED.map((id) => esc(C(id).name)).join(', ')}</p></div>${admin ? `<button class="btn btn-primary" data-action="compose" data-type="announcement">${icon('megaphone')}Duyuru yayınla</button>` : ''}</div>
+      html: `<div class="page-head"><div><h1>${K.manageLabel()}</h1><p>${K.isAcademic() ? 'Akademisyen · topluluk yöneticisi' : admin ? 'Topluluk yöneticisi' : 'Topluluk moderatörü'} · ${K.MANAGED.map((id) => esc(C(id).name)).join(', ')}</p></div>${K.commsFor('announce').length ? `<button class="btn btn-primary" data-action="compose" data-type="announcement">${icon('megaphone')}Duyuru yayınla</button>` : ''}</div>
         <section class="card" style="overflow:hidden">${tabs(T, tab, '#/yonetim')}</section>
         ${body}`
     };
@@ -1565,7 +1621,7 @@
         <div class="row" style="gap:12px">${avatar({ ...c, kind: 'community' }, 'lg')}<div class="grow" style="min-width:0"><h2 style="font-size:17px"><a href="#/topluluk/${c.id}">${esc(c.name)}</a></h2><span class="small muted">${num(c.members)} üye · ${esc(c.type)} · ${evN} etkinlik</span></div></div>
         <div class="acad-lead"><span class="label">Lider</span>${leaders.length ? leaders.map((u) => `<div class="row" style="gap:8px">${avatar({ ...u, kind: 'user' }, 'sm')}<span class="grow" style="min-width:0"><a href="#/kisi/${u.id}"><b class="small">${esc(u.name)}</b></a><span class="xs muted" style="display:block">Öğr. no ${esc(u.studentNo || '—')}${u.dept ? ' · ' + esc(u.dept) : ''}</span></span><span class="badge amber">${icon('crown', 'ico-sm')}Lider</span></div>`).join('') : '<span class="small muted">Lider atanmamış.</span>'}
           <span class="xs muted">${mods.length ? `Moderatörler (lider seçer): ${mods.map((u) => esc(u.name)).join(', ')}` : 'Moderatörleri lider seçer.'}</span></div>
-        <form class="lead-form" data-form="lead-assign" data-id="${c.id}" novalidate><label class="label" for="ln-${c.id}">Lideri öğrenci numarasıyla ata</label><div class="row" style="gap:8px;flex-wrap:wrap"><input class="input grow" id="ln-${c.id}" name="no" maxlength="15" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Ör. 21360890" style="min-width:170px" aria-describedby="ln-${c.id}-h"><button class="btn btn-primary">${icon('crown', 'ico-sm')}Lider yap</button></div><span class="xs muted" id="ln-${c.id}-h">Öğrenci numarası kayıtta alınır; yalnızca akademisyen, lider ve site yöneticisi görür. Önce kişiyi gösterip onayını isteriz.</span></form>
+        ${!K.roleCan(c.id, 'lead') ? '' : `<form class="lead-form" data-form="lead-assign" data-id="${c.id}" novalidate><label class="label" for="ln-${c.id}">Lideri öğrenci numarasıyla ata</label><div class="row" style="gap:8px;flex-wrap:wrap"><input class="input grow" id="ln-${c.id}" name="no" maxlength="15" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Ör. 21360890" style="min-width:170px" aria-describedby="ln-${c.id}-h"><button class="btn btn-primary">${icon('crown', 'ico-sm')}Lider yap</button></div><span class="xs muted" id="ln-${c.id}-h">Öğrenci numarası kayıtta alınır; yalnızca akademisyen, lider ve site yöneticisi görür. Önce kişiyi gösterip onayını isteriz.</span></form>`}
       </div>
       <div class="acad-danger"><div><b class="small">Topluluğu sil</b><span class="xs muted" style="display:block">Gönderiler, etkinlikler, sponsor ihtiyaçları ve sohbet kalıcı olarak kaldırılır.</span></div><button class="btn btn-sm btn-danger" data-action="comm-delete" data-id="${c.id}">${icon('trash', 'ico-sm')}Topluluğu sil</button></div>
     </section>`;
@@ -1605,7 +1661,7 @@
     UI.adminComm = c.id;
     const done = x.months.reduce((t, m) => t + m.events, 0), day = (ts) => new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(ts);
     return `<div class="row" style="gap:12px;flex-wrap:wrap"><a class="btn btn-sm" href="${base}">‹ Tüm topluluklar</a></div>
-      <section class="card card-pad row" style="gap:12px;flex-wrap:wrap">${avatar({ ...c, kind: 'community' }, 'md')}<div class="grow" style="min-width:0"><h2 style="font-size:18px">${esc(c.name)}</h2><span class="small muted">Lider: ${lead.length ? lead.map((u) => esc(u.name)).join(', ') : 'atanmadı'} · Danışman: ${adv.length ? adv.map((y) => esc(y.name)).join(', ') : 'atanmadı'}</span></div><a class="btn btn-sm" href="#/topluluk/${c.id}">Topluluk sayfası</a></section>
+      <section class="card card-pad row" style="gap:12px;flex-wrap:wrap">${avatar({ ...c, kind: 'community' }, 'md')}<div class="grow" style="min-width:0"><h2 style="font-size:18px">${esc(c.name)}</h2><span class="small muted">Lider: ${lead.length ? lead.map((u) => esc(u.name)).join(', ') : 'atanmadı'} · Danışman: ${adv.length ? adv.map((y) => esc(y.name)).join(', ') : 'atanmadı'}</span></div><div class="btn-row"><a class="btn btn-sm" href="#/yonetici?tab=yetki">Danışman ve lider</a><a class="btn btn-sm" href="#/topluluk/${c.id}">Topluluk sayfası</a></div></section>
       <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))">${statCard('Üye', num(x.members), reqs.length ? num(reqs.length) + ' başvuru bekliyor' : '')}${statCard('Bu ay etkinlik', num(x.months[11].events))}${statCard('Aylık ortalama', (done / 12).toFixed(1).replace('.', ','), 'son 12 ay')}${statCard('Yaklaşan', num(x.upcoming), 'etkinlik')}${statCard('Etkinlik başına', x.events ? num(Math.round(x.going / x.events)) : '0', 'katılımcı')}${statCard('Gönderi', num(x.posts), 'son 30 gün')}</div>
       ${reqs.length ? `<section class="card"><div class="card-head"><h2>Üyelik istekleri <span class="muted small">(${reqs.length})</span></h2></div><div class="list" style="margin-top:6px">${reqs.join('')}</div></section>` : ''}
       ${waitEv.length ? `<section class="card"><div class="card-head"><h2>Onay bekleyen etkinlik kayıtları</h2></div><div class="list" style="margin-top:6px">${waitEv.map((e) => `<a class="list-item" href="${href}&ev=${e.id}"><span class="grow" style="min-width:0"><b>${esc(e.title)}</b><span>${day(e.start)}</span></span><span class="badge amber">${pendingRegs(e)} bekleyen</span></a>`).join('')}</div></section>` : ''}
@@ -1617,38 +1673,160 @@
         ${data.top.length ? `<div class="list" style="margin-top:6px">${data.top.map((u, i) => `<div class="list-item"><b class="comm-rank">${i + 1}</b><span class="grow" style="min-width:0"><b>${esc(u.name)}</b><span>@${esc(u.username)}${u.dept ? ' · ' + esc(u.dept) : ''}${u.member ? '' : ' · üye değil'}</span></span><span class="small" style="text-align:right"><b>${num(u.count)} etkinlik</b>${u.count > u.past ? `<span class="xs muted" style="display:block">${num(u.count - u.past)} tanesi yaklaşan</span>` : ''}</span><button class="btn btn-sm" data-action="adm-user" data-id="${u.id}" aria-label="${esc(u.name)} bilgileri">Bilgi</button></div>`).join('')}</div>` : empty('users', 'Henüz katılım yok', 'Etkinliklere kaydolan üyeler burada sıralanır.')}</section>
       <section class="card"><div class="card-head"><div><h2>Etkinlikler</h2><span class="small muted">${when} · kayıtlar için etkinliğe tıkla</span></div>${pastEv ? `<button class="btn btn-sm" data-action="rate-report" data-id="${c.id}">${icon('download', 'ico-sm')}Puan raporu</button>` : ''}</div>
         ${data.events.length ? `<div class="list" style="margin-top:6px">${data.events.map((e) => `<a class="list-item" href="${E(e.id) ? href + '&ev=' : '#/etkinlik/'}${esc(e.id)}"><span class="grow" style="min-width:0"><b>${esc(e.title)}</b><span>${day(e.start)}${e.start > Date.now() ? ' · yaklaşan' : ''}</span></span><b class="small">${num(e.going)}${e.capacity ? ' / ' + num(e.capacity) : ''} katılımcı</b></a>`).join('')}</div>` : empty('calendar', 'Etkinlik yok', 'Bu dönemde sitede oluşturulmuş etkinlik bulunmuyor.')}</section>
-      <section class="card card-pad stack"><div><h2 style="font-size:16px">Danışman ve lider</h2><p class="small muted" style="margin:0">Danışman hoca önce <b>@uludag.edu.tr</b> e-postasıyla kaydolmalı.</p></div>
-        ${adv.map((y) => `<div class="row" style="gap:8px"><span class="grow" style="min-width:0"><b class="small">${esc(y.name)}</b><span class="xs muted" style="display:block;overflow-wrap:anywhere">${esc(y.email)}</span></span><button class="btn btn-sm" data-action="adm-advisor-off" data-id="${c.id}" data-email="${esc(y.email)}" data-name="${esc(y.name)}">Danışmanlığı kaldır</button></div>`).join('')}
-        <form data-form="adm-advisor" data-id="${c.id}" novalidate><label class="label" for="aa-${c.id}">Danışman hoca ekle</label><div class="row" style="gap:8px;flex-wrap:wrap"><input class="input grow" id="aa-${c.id}" name="email" type="email" maxlength="254" autocomplete="off" placeholder="ad@uludag.edu.tr" style="min-width:180px"><button class="btn">Ekle</button></div></form>
-        <form class="lead-form" data-form="lead-assign" data-id="${c.id}" novalidate><label class="label" for="al-${c.id}">Lideri öğrenci numarasıyla ata</label><div class="row" style="gap:8px;flex-wrap:wrap"><input class="input grow" id="al-${c.id}" name="no" maxlength="15" inputmode="numeric" autocomplete="off" placeholder="Ör. 21360890" style="min-width:180px"><button class="btn">Lider yap</button></div></form></section>
       <section class="card card-pad"><div class="setting-row"><div><b>Üyeler toplulukta gönderi paylaşabilir</b><span class="muted">Kapatırsan yalnızca yöneticiler ve moderatörler paylaşır.</span></div><label class="switch"><input type="checkbox" data-change="comm-setting" data-key="memberPosts" ${c.memberPosts !== false ? 'checked' : ''} aria-label="Üyeler toplulukta gönderi paylaşabilir"><span></span></label></div></section>`;
   }
 
   /* ---------- site yöneticisi paneli: sunucudaki gerçek veriler (server/App_Code/Admin.cs) ---------- */
-  // Admin etiketinde panelin değiştiren düğme ve formları kaldırılır; işlemleri sunucu zaten reddeder
-  const LOOK_OK = ['adm-refresh', 'adm-page', 'adm-user', 'toggle-menu', 'task-photo', 'report-shot', 'ad-preview'];
+  // Site yetkileri (sunucu: Access.Site) ve topluluk görevi yetkileri (Access.Comm); sıra sunucuyla aynıdır
+  const PERMS = [
+    ['look', 'Paneli izleme', 'Yönetici panelini açar; üyeleri, sayıları ve kayıtları görür.'],
+    ['task', 'Yapılacaklar', 'İş ekler, düzenler, tamamlar ve siler.'],
+    ['report', 'Şikâyetler', 'Şikâyetleri sonuçlandırır; şikâyet edilen gönderiyi kaldırabilir.'],
+    ['feedback', 'Geri bildirimler', 'Geri bildirimleri yanıtlar.'],
+    ['content', 'Paylaşımlar', 'Gönderi, etkinlik, ilan, proje, eğitim, e-dergi ve yorumları düzenler, siler.'],
+    ['ads', 'Reklam onayı', 'Reklam ve öne çıkarma taleplerini onaylar, reddeder.'],
+    ['roles', 'Danışman ve lider atama', 'Topluluklara danışman hoca ve lider atar.'],
+    ['grant', 'Tag verme', 'Üyelere tag verir, alır. Kendisinde olmayan yetkiyi ve bu yetkiyi veremez.'],
+    ['announce', 'Tüm topluluklara duyuru', 'Bütün sitede görünen duyuru paylaşır.'],
+    ['sponsor', 'Sponsor hesapları', 'Sponsor hesabı açar; sayfasını düzenler, kapatır.'],
+    ['pages', 'Kurumsal sayfalar', 'Hakkımızda, Takımımız ve Vizyonumuz yazılarını düzenler.'],
+    ['profile', 'Üye profili düzenleme', 'Üyenin hakkında yazısını ve fotoğraflarını düzenler.'],
+    ['private', 'Telefon ve kayıt notu', 'Üyenin telefonunu ve kayıt notunu görür.'],
+    ['messages', 'Bildirilen özel mesajlar', 'Yalnızca şikâyet edilen özel mesajları görür ve sonuçlandırır.'],
+    ['delete', 'Üye silme', 'Üyeyi bütün verileriyle kalıcı olarak siler.']
+  ];
+  const COMM_PERMS = [
+    ['lead', 'Lider atama'], ['mod', 'Moderatör atama'], ['members', 'Üyelik başvurusu onayı'], ['tags', 'Üye etiketi oluşturma ve verme'], ['announce', 'Topluluğa duyuru'],
+    ['event', 'Etkinlik oluşturma ve düzenleme'], ['eventdel', 'Başkasının etkinliğini silme'], ['regs', 'Etkinlik kaydı onayı'], ['promo', 'Etkinliği öne çıkarma talebi'],
+    ['need', 'Sponsor ihtiyacı açma, destek onayı'], ['rate', 'Sponsoru puanlama'], ['learn', 'Eğitim ve e-dergi açma'], ['report', 'Topluluk şikâyetlerini inceleme'],
+    ['profile', 'Logo ve kapak fotoğrafı'], ['posting', 'Üyelerin paylaşımını açma / kapatma']
+  ];
+  const COMM_ROLES = [['advisor', 'Danışman'], ['leader', 'Lider'], ['moderator', 'Moderatör']];
+  V.COMM_PERMS = COMM_PERMS;
+  V.NO_LOOK = ['content', 'announce'];   // panele girmeden kullanılabilenler
+  V.PERMS = PERMS;
+  V.permText = (list) => PERMS.filter(([k]) => (list || []).includes(k)).map(([, l]) => l).join(', ') || 'Yok';
+
+  /* Yetki formu: UI.access üzerinde çalışılan kopyadır. Kaydet = öneri (hiçbir şey değişmez), onay = hemen geçerli. */
+  const same = (x, y) => JSON.stringify([x.tags, x.roles]) === JSON.stringify([y.tags, y.roles]);
+  V.accessForm = () => {
+    const src = UI.adm.over && UI.adm.over.access; if (!src) return null;
+    if (!UI.access || (!UI.access.dirty && UI.access.src !== src)) UI.access = { src, rev: src.rev, dirty: false, ...JSON.parse(JSON.stringify({ tags: src.draft.tags, roles: src.draft.roles })) };
+    return UI.access;
+  };
+  // Geçerli düzenle öneri arasındaki farklar (onay penceresinde ve formda gösterilir)
+  V.accessDiff = () => {
+    const x = V.accessForm(), live = x.src.live, out = [];
+    const cmp = (name, was, now, all) => {
+      const nm = (ks) => ks.map((k) => (all.find(([y]) => y === k) || [k, k])[1]).join(', ');
+      const add = now.filter((k) => !was.includes(k)), off = was.filter((k) => !now.includes(k));
+      if (add.length) out.push([name, 'green', 'Eklenecek', nm(add)]);
+      if (off.length) out.push([name, 'pink', 'Kalkacak', nm(off)]);
+    };
+    x.tags.forEach((t) => {
+      const o = live.tags.find((y) => y.id === t.id);
+      if (!o) return out.push([t.name, 'green', 'Yeni tag', V.permText(t.perms)]);
+      if (o.name !== t.name) out.push([t.name, 'blue', 'Yeni ad', 'Eski adı: ' + o.name]);
+      cmp(t.name, o.perms, t.perms, PERMS);
+    });
+    live.tags.filter((t) => !x.tags.some((y) => y.id === t.id)).forEach((t) => { const n = UI.adm.over.staff.filter((u) => u.tag === t.id).length; out.push([t.name, 'pink', 'Tag silinecek', n ? n + ' kişiden de kalkar' : 'Kimsede yok']); });
+    COMM_ROLES.forEach(([k, l]) => cmp(l, live.roles[k], x.roles[k], COMM_PERMS));
+    return out;
+  };
+  V.accessBar = () => {
+    const x = V.accessForm(), s = x.src, boss = K.siteAdmin(), waits = !same(s.live, s.draft), when = (ts) => fmt.short(ts) + ' ' + fmt.time(ts);
+    const [cls, txt, sub] = x.dirty ? ['blue', 'Kaydedilmedi', 'Seçimlerin henüz yalnızca bu ekranda.']
+      : waits ? ['amber', 'Onay bekliyor', (s.draftBy ? `${esc(s.draftBy)} önerdi · ${when(s.draftAt)}. ` : 'Hazır taslak. ') + 'Onaylanana kadar hiçbir yetki değişmez.']
+        : ['green', 'Aktif', s.liveBy ? `${esc(s.liveBy)} onayladı · ${when(s.liveAt)}` : 'Şu an geçerli olan düzen.'];
+    return `<div class="grow" style="min-width:200px"><span class="badge ${cls}">${txt}</span> <span class="small muted">${sub}</span></div><div class="btn-row">${x.dirty ? `<button class="btn" data-action="acc-reset">Vazgeç</button><button class="btn ${boss ? '' : 'btn-primary'}" data-action="acc-save">${boss ? 'Kaydet' : 'Öneriyi kaydet'}</button>` : ''}${boss && (x.dirty || waits) ? `<button class="btn btn-primary" data-action="acc-ok">${icon('check', 'ico-sm')}Onayla ve aktifleştir</button>` : ''}</div>`;
+  };
+  // Hazır profiller: forma eksik olanlar eklenir, onaylanana kadar geçerli olmaz (sunucu: Access.Seed)
+  V.READY = [['ust', 'Üst admin', ''], ['admin', 'Admin', 'look task report feedback'], ['dev', 'Developer', 'look task feedback'], ['web', 'Webmaster', 'look task feedback content pages'], ['mod', 'Site moderatörü', 'look report content']];
+  V.readyLeft = (x) => V.READY.filter(([id, n, p]) => p && !x.tags.some((t) => t.id === id || lower(t.name) === lower(n)));
+  const FIXED = [['Site yöneticisi', 'Bütün yetkiler. Formu yalnızca o onaylar.'], ['Danışman akademisyen', 'Danışmanı olduğu toplulukta, aşağıdaki tabloda tikli işler.'], ['Akademisyen', 'Eğitim açar, topluluklara danışman atanabilir. Danışman değilse topluluk yönetmez.'], ['Topluluk lideri ve moderatörü', 'Kendi topluluğunda, aşağıdaki tabloda tikli işler.'], ['Etkinlik lideri', 'Yalnızca görevli olduğu etkinliği düzenler, kayıtları onaylar, etkinlik moderatörü seçer. Etkinlik sayfasından atanır.'], ['Etkinlik moderatörü', 'Yalnızca görevli olduğu etkinliğin kayıtlarını görür ve onaylar. Etkinlik sayfasından atanır.'], ['Sponsor', 'Kendi sayfasını ve paylaşımlarını yönetir; paylaşımlarını düzenleyecek kişileri sayfasından seçer.']];
+  function accessForm() {
+    const x = V.accessForm(), stick = 'position:sticky;left:0;z-index:1;background:var(--surface);min-width:170px;max-width:300px';
+    const box = (g, id, k, on, label) => `<td style="text-align:center"><label style="display:inline-grid;place-items:center;width:40px;height:40px;cursor:pointer"><input type="checkbox" data-change="acc-tick" data-group="${g}" data-id="${id}" data-perm="${k}" ${on ? 'checked' : ''} aria-label="${esc(label)}" style="width:20px;height:20px;accent-color:var(--accent)"></label></td>`;
+    const table = (first, heads, rows) => `<div class="table-wrap"><table style="min-width:${190 + heads.length * 108}px"><thead><tr><th style="${stick}">${first}</th>${heads.join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+    const tagHead = (t) => `<th style="text-align:center;min-width:104px"><span style="display:block;overflow-wrap:anywhere">${esc(t.name)}</span><span class="row" style="justify-content:center;gap:0"><button type="button" class="icon-btn" data-action="acc-name" data-id="${esc(t.id)}" aria-label="${esc(t.name)} tagının adını değiştir">${icon('edit', 'ico-sm')}</button><button type="button" class="icon-btn" data-action="acc-del" data-id="${esc(t.id)}" aria-label="${esc(t.name)} tagını sil">${icon('trash', 'ico-sm')}</button></span></th>`;
+    return `<div class="stack"><section class="card"><div class="card-head"><div><h2>Yetki formu</h2><span class="small muted">Tikleri seçip kaydedin. Site yöneticisi onaylayınca yetkiler kendiliğinden aktif olur.</span></div></div>
+        <form class="row card-pad" data-form="acc-tag" style="gap:8px;flex-wrap:wrap" novalidate><label class="sr-only" for="acc-new">Yeni tag adı</label><input class="input grow" id="acc-new" name="name" maxlength="24" autocomplete="off" placeholder="Yeni tag adı, ör. Sosyal medyacı" style="min-width:200px"><button class="btn">${icon('plus', 'ico-sm')}Tag ekle</button>${V.readyLeft(x).length ? `<button type="button" class="btn" data-action="acc-ready">Hazır profilleri ekle (${V.readyLeft(x).length})</button>` : ''}</form>
+        ${x.tags.length ? table('Site yetkisi', x.tags.map(tagHead), PERMS.map(([k, l, d]) => `<tr><td style="${stick}"><b class="small">${l}</b><span class="xs muted" style="display:block">${d}</span></td>${x.tags.map((t) => box('tag', esc(t.id), k, t.perms.includes(k), t.name + ': ' + l)).join('')}</tr>`)) : '<p class="card-pad small muted" style="margin:0">Henüz tag yok. Yukarıdan ekle.</p>'}</section>
+      <section class="card"><div class="card-head"><div><h2>Topluluk görevlerinin yetkileri</h2><span class="small muted">Herkes yalnızca görevli olduğu toplulukta kullanır. Aynı formun parçasıdır, birlikte onaylanır.</span></div></div>
+        ${table('Toplulukta', COMM_ROLES.map(([, l]) => `<th style="text-align:center">${l}</th>`), COMM_PERMS.map(([k, l]) => `<tr><td style="${stick}"><b class="small">${l}</b></td>${COMM_ROLES.map(([g, n]) => box('role', g, k, x.roles[g].includes(k), n + ': ' + l)).join('')}</tr>`))}</section>
+      <section class="card"><div class="card-head"><div><h2>Sabit profiller</h2><span class="small muted">Bunlar tag değildir; görev verildiğinde kendiliğinden geçerli olur.</span></div></div><div class="list">${FIXED.map(([n, t]) => `<div class="list-item"><div class="grow"><b>${n}</b><span>${t}</span></div></div>`).join('')}</div></section>
+      <section class="card card-pad row acc-bar" id="acc-bar" aria-live="polite">${V.accessBar()}</section></div>`;
+  }
+  // Yetkiler sekmesi: kim neyi yapabiliyor, hangi topluluğun danışmanı ve lideri kim
+  function sitePerms(data) {
+    const boss = K.can('grant'), tagOf = (u) => data.access.live.tags.find((t) => t.id === u.tag), staff = data.staff.slice().sort((x, y) => y.admin - x.admin || x.name.localeCompare(y.name, 'tr'));
+    const comms = Object.values(state.communities).filter((c) => window.Sync.onCommunity(c.id)).sort((x, y) => x.name.localeCompare(y.name, 'tr'));
+    const badges = (u) => (u.admin ? '<span class="badge green">Site yöneticisi · bütün yetkiler</span>' : (tagOf(u) ? `<span class="badge purple">${esc(tagOf(u).name)}</span>` : '') + PERMS.filter(([k]) => (tagOf(u) ? u.extra : u.perms).includes(k)).map(([k, l]) => `<span class="badge ${k === 'look' ? '' : 'blue'}">${tagOf(u) ? '+ ' : ''}${l}</span>`).join(''));
+    return `<section class="card"><div class="card-head"><div><h2>Yetkili kişiler <span class="muted small">(${staff.length})</span></h2><span class="small muted">Yönetici panelinde kimin neyi yapabildiği</span></div></div>
+        ${boss ? `<form class="row card-pad" data-form="adm-perm-find" style="gap:8px;flex-wrap:wrap" novalidate><label class="sr-only" for="pf-q">Yetki verilecek üye</label><input class="input grow" id="pf-q" name="q" type="search" maxlength="60" autocomplete="off" placeholder="Yetki verilecek üye: ad, kullanıcı adı ya da e-posta" style="min-width:200px"><button class="btn btn-primary">${icon('plus', 'ico-sm')}Tag / yetki ver</button></form>` : ''}
+        <div class="list">${staff.map((u) => `<div class="list-item"><div class="grow stack" style="gap:6px;min-width:0"><div><b>${esc(u.name)}</b><span style="display:block;overflow-wrap:anywhere">@${esc(u.username)} · ${esc(u.email)}</span></div><div class="row" style="gap:6px;flex-wrap:wrap">${badges(u)}</div></div>${u.admin ? '' : `<button class="btn btn-sm" data-action="adm-perms" data-id="${u.id}" aria-label="${esc(u.name)} yetkilerini düzenle">Düzenle</button>`}</div>`).join('')}</div></section>
+      <section class="card"><div class="card-head"><div><h2>Topluluk görevleri</h2><span class="small muted">Her topluluğun danışman hocası ve lideri. Moderatörleri lider seçer.</span></div></div>
+        <div class="table-wrap"><table style="min-width:560px"><thead><tr><th>Topluluk</th><th>Danışman</th><th>Lider</th><th aria-label="İşlemler"></th></tr></thead><tbody>${comms.map((c) => {
+          const adv = data.advisors.filter((y) => y.community === c.id).map((y) => esc(y.name)).join(', '), lead = c.admins.map(U).filter(Boolean).map((u) => esc(u.name)).join(', '), none = '<span class="muted">Atanmadı</span>';
+          return `<tr><td><b>${esc(c.name)}</b></td><td>${adv || none}</td><td>${lead || none}</td><td><button class="btn btn-sm" data-action="adm-comm-roles" data-id="${c.id}" aria-label="${esc(c.name)} danışman ve liderini düzenle">Düzenle</button></td></tr>`;
+        }).join('')}</tbody></table></div></section>
+      ${accessForm()}`;
+  }
+  // Yetkili hesapta (site yöneticisi değil) izni olmayan düğme ve formlar kaldırılır; işlemleri sunucu zaten reddeder
+  const LOOK_OK = ['adm-refresh', 'adm-files', 'adm-page', 'adm-user', 'toggle-menu', 'task-photo', 'report-shot', 'ad-preview', 'adm-edit', 'adm-del', 'acc-tag', 'acc-name', 'acc-del', 'acc-save', 'acc-reset', 'acc-ready'];
+  const PERM_OK = { task: ['task-new', 'task-edit', 'task-toggle'], report: ['mod-act'], feedback: ['feedback-reply'], ads: ['ad-decide', 'promo-decide'], roles: ['adm-comm-roles'], grant: ['adm-perms', 'adm-perm-find'], announce: ['compose'], sponsor: ['sponsor-add', 'page-toggle'], pages: ['site-pages', 'team-add', 'team-del'], delete: ['adm-user-del'] };
   function lookOnly() {
-    document.querySelectorAll('main form').forEach((f) => { if (f.dataset.form !== 'adm-search') f.remove(); });
-    document.querySelectorAll('main [data-action]').forEach((b) => { if (!LOOK_OK.includes(b.dataset.action)) b.remove(); });
+    const ok = LOOK_OK.concat('adm-search', ...Object.keys(PERM_OK).filter(K.can).map((k) => PERM_OK[k]));
+    document.querySelectorAll('main form').forEach((f) => { if (!ok.includes(f.dataset.form)) f.remove(); });
+    document.querySelectorAll('main [data-action]').forEach((b) => { if (!ok.includes(b.dataset.action)) b.remove(); });
+    document.querySelectorAll('main [data-change="comm-setting"]').forEach((x) => { x.disabled = true; });
+  }
+  /* İstatistik sekmesi: günlük grafikler, üye dağılımı, hashtag ve ilgi alanları */
+  function siteCharts(d) {
+    const d0 = new Date(d.from + 'T12:00:00'), day = (i) => new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i, 12);
+    const fmtD = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short' }), sum = (l) => l.reduce((t, x) => t + x, 0);
+    const S4 = [['users', 'Yeni üye'], ['posts', 'Paylaşım'], ['joins', 'Topluluğa katılım'], ['regs', 'Etkinlik kaydı']];
+    // 90 günde haftalık toplanır: çubuklar telefonda da okunur
+    const step = d.days === 90 ? 7 : 1;
+    const group = (l) => { const out = []; for (let e = l.length; e > 0; e -= step) { const s = Math.max(0, e - step); out.unshift([s, e - 1, sum(l.slice(s, e))]); } return out; };
+    const label = ([s, e]) => (s === e ? fmtD.format(day(s)) : `${fmtD.format(day(s))} – ${fmtD.format(day(e))}`);
+    const diff = (k) => { const n = sum(d.series[k]) - d.before[k]; return `önceki ${d.days} güne göre ${n > 0 ? '+' : ''}${num(n)}`; };
+    const chart = ([k, l]) => {
+      const g = group(d.series[k]), max = Math.max(1, ...g.map((x) => x[2])), top = g.reduce((m, x) => (x[2] > m[2] ? x : m), g[0]);
+      return `<section class="card card-pad stack"><div class="row-between" style="gap:8px"><h2 style="font-size:16px">${l}</h2><span class="small muted">${top[2] ? `En yüksek: ${num(top[2])} · ${label(top)}` : 'Kayıt yok'}</span></div>
+        <div class="vbars" role="img" aria-label="${l}, son ${d.days} gün: toplam ${num(sum(d.series[k]))}">${g.map((x) => `<span title="${label(x)}: ${num(x[2])}"><i style="height:${x[2] / max * 100}%"></i></span>`).join('')}</div>
+        <div class="row-between xs muted"><span>${fmtD.format(day(0))}</span><span>${step === 7 ? 'haftalık' : 'günlük'}</span><span>${fmtD.format(day(d.days - 1))}</span></div></section>`;
+    };
+    const box = (title, sub, rows, unit, none) => `<section class="card card-pad stack"><div><h2 style="font-size:16px">${title}</h2>${sub ? `<span class="small muted">${sub}</span>` : ''}</div>${rows.length ? hbars(rows, unit) : `<p class="small muted" style="margin:0">${none}</p>`}</section>`;
+    const table = group(d.series.users).map((x, i) => [label(x), ...S4.map(([k]) => group(d.series[k])[i][2])]).reverse();
+    return `<div class="seg" role="group" aria-label="Dönem">${[7, 30, 90].map((n) => `<a class="seg-a" href="#/yonetici?tab=istatistik&gun=${n}" aria-selected="${n === d.days}" ${n === d.days ? 'aria-current="true"' : ''}>Son ${n} gün</a>`).join('')}</div>
+      <div class="stat-grid">${S4.map(([k, l]) => statCard(l, num(sum(d.series[k])), diff(k))).join('')}</div>
+      <div class="chart-grid">${S4.map(chart).join('')}
+        ${box('Üye türleri', 'Bütün üyeler', d.kinds, '', 'Üye yok.')}
+        ${box('Bölümler', 'En kalabalık 10 bölüm', d.depts, '', 'Bölüm bilgisi yok.')}
+        ${box('Öne çıkan hashtagler', `Son ${d.days} gün · yalnızca herkese açık paylaşımlar`, d.tags.map((x) => ['#' + x.tag, x.n, `${num(x.likes)} beğeni`]), ' paylaşım', 'Bu dönemde hashtagli paylaşım yok.')}
+        ${box('İlgi alanları', `${num(d.chosen)} üye seçti · kimin ne seçtiği gösterilmez`, d.interests.map((x) => ['#' + x.tag, x.n]), ' üye', 'Henüz seçen yok.')}</div>
+      <section class="card"><div class="card-head"><h2>Tablo</h2></div><div class="table-wrap"><table><thead><tr><th>Tarih</th>${S4.map(([, l]) => `<th class="n">${l}</th>`).join('')}</tr></thead><tbody>${table.map((r) => `<tr><td>${r[0]}</td>${r.slice(1).map((n) => `<td class="n ${n ? '' : 'muted'}">${num(n)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
   }
   V.yonetici = (r) => {
     const title = 'Yönetici paneli';
     const top = (p, extra = '') => `<div class="page-head"><div><h1>${title}</h1><p>${p}</p></div>${extra}</div>`;
-    const look = K.siteViewer();   // admin etiketi: yalnızca izler
+    const look = K.siteViewer();   // yetkili hesap: izler ve verilen yetkileri kullanır
     if (!K.siteAdmin() && !look) return { title, html: top('Site yöneticisine özel alan.') + `<div class="card">${empty('lock', 'Bu alan site yöneticisine özel', 'Yönetici hesabıyla giriş yaptığında açılır.', '<a class="btn btn-primary" href="#/akis">Ana sayfaya dön</a>')}</div>` };
     if (!look && !K.isAcademic()) return { title, html: top('Şu an kişisel sayfandasın.') + `<div class="card">${empty('shield', 'Yönetici paneline geç', 'Site ve topluluk yönetimi yönetici görünümünde açılır.', '<button class="btn btn-primary" data-action="set-role" data-role="akademisyen">Yönetici paneline geç</button>')}</div>` };
     const a = UI.adm, wait = (n) => (n ? ` (${n})` : '');
-    const TB = [['genel', 'Genel durum'], ['yapilacak', 'Yapılacaklar' + wait((state.tasks || []).filter((x) => !x.done).length)], ['uyeler', 'Üyeler'], ['topluluklar', 'Topluluklar' + wait(pendingAll())], ['sponsorlar', 'Sponsorlar'],
+    const TB = [['genel', 'Genel durum'], ['istatistik', 'İstatistik'], ['yapilacak', 'Yapılacaklar' + wait((state.tasks || []).filter((x) => !x.done).length)], ['uyeler', 'Üyeler'], ['yetki', 'Yetkiler'], ['topluluklar', 'Topluluklar' + wait(pendingAll())], ['sponsorlar', 'Sponsorlar'],
       ['reklam', 'Reklam & öne çıkarma' + wait(state.ads.concat(state.promos).filter((x) => x.status === 'review').length)], ['sikayet', 'Şikâyetler' + wait(state.reports.filter((x) => x.status === 'Bekliyor').length)],
       ['geri', 'Geri bildirimler' + wait(state.feedback.filter((x) => x.status !== 'resolved').length)], ['sayfalar', 'Kurumsal sayfalar'], ['denetim', 'Denetim kayıtları']];
-    if (look) TB.splice(TB.findIndex(([k]) => k === 'sayfalar'), 1);   // bu sekme yalnızca düzenleme formudur
+    if (!K.can('pages')) TB.splice(TB.findIndex(([k]) => k === 'sayfalar'), 1);   // bu sekme yalnızca düzenleme formudur
     const tab = TB.some(([k]) => k === r.q.get('tab')) ? r.q.get('tab') : 'genel';
     const cid = tab === 'topluluklar' && C(r.q.get('c')) ? r.q.get('c') : '', key = cid + '|' + (/^20\d\d-\d\d$/.test(r.q.get('ay') || '') ? r.q.get('ay') : '');
     if (tab === 'topluluklar' && r.q.get('c') && !cid) r.q.delete('c');
     const comm = a.comm && a.comm.key === key ? a.comm : null;
     // Topluluk ayrıntısı iki yanıt ister: istatistik ve danışman listesi
-    const need = tab === 'uyeler' ? 'users' : tab === 'sponsorlar' ? 'sponsors' : tab !== 'topluluklar' ? 'over' : !cid ? 'comms' : a.over ? 'comm:' + key : 'over';
-    const data = tab === 'uyeler' ? a.users : tab === 'sponsorlar' ? a.sponsors : tab !== 'topluluklar' ? a.over : !cid ? a.comms : a.over && comm;
+    const days = ['7', '90'].includes(r.q.get('gun')) ? +r.q.get('gun') : 30;
+    const need = tab === 'istatistik' ? 'stats:' + days : tab === 'uyeler' ? 'users' : tab === 'sponsorlar' ? 'sponsors' : tab !== 'topluluklar' ? 'over' : !cid ? 'comms' : a.over ? 'comm:' + key : 'over';
+    const data = tab === 'istatistik' ? a.stats && a.stats.days === days && a.stats : tab === 'uyeler' ? a.users : tab === 'sponsorlar' ? a.sponsors : tab !== 'topluluklar' ? a.over : !cid ? a.comms : a.over && comm;
     const ev = cid && E(r.q.get('ev')), evOk = ev && ev.communities.includes(cid) && K.canSeeResponses(ev);
     const extra = evOk ? () => regDetail(ev, '#/yonetici?tab=topluluklar&c=' + cid, esc(C(cid).name)) : { yapilacak: siteTasks, sponsorlar: siteSponsors, reklam: siteAds, sikayet: siteReports, sayfalar: sitePagesEdit, geri: siteFeedback, denetim: auditList }[tab];
     let body;
@@ -1658,19 +1836,21 @@
       const n = data.counts, mb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' GB' : Math.round(b / 1048576) + ' MB');
       const card = (l, v, s) => `<div class="card stat"><span class="label">${l}</span><div class="value">${v}</div><span class="xs muted">${s}</span></div>`;
       const line = (l, ok, yes, no) => `<div class="list-item"><span class="grow"><b class="small">${l}</b></span><span class="badge ${ok ? 'green' : 'amber'}">${ok ? yes : no}</span></div>`;
-      body = `<div class="stat-grid">${card('Üye', num(n.users), `${num(n.verified)} doğrulanmış`)}${card('Yeni üye', num(n.newUsers), 'son 7 gün')}${card('Giriş yapan', num(n.active), 'son 7 gün')}${card('Gönderi', num(n.posts), 'toplam')}${card('Bekleyen başvuru', num(n.pendingMembers), 'topluluk üyeliği')}${card('Bekleyen kayıt', num(n.pendingRsvps), 'etkinlik')}${card('Fotoğraf', num(n.photos), `${mb(n.photoBytes)} / ${mb(n.photoLimit)}`)}</div>
+      body = `<div class="stat-grid">${card('Üye', num(n.users), `${num(n.verified)} doğrulanmış`)}${card('Yeni üye', num(n.newUsers), 'son 7 gün')}${card('Giriş yapan', num(n.active), 'son 7 gün')}${card('Gönderi', num(n.posts), 'toplam')}${card('Bekleyen başvuru', num(n.pendingMembers), 'topluluk üyeliği')}${card('Bekleyen kayıt', num(n.pendingRsvps), 'etkinlik')}<button class="card stat stat-btn" data-action="adm-files"><span class="label">Yüklenen dosya</span><span class="value">${num(n.photos)}</span><span class="xs muted">${mb(n.photoBytes)} / ${mb(n.photoLimit)}</span><span class="xs stat-more">Dökümü gör</span></button></div>
         <section class="card"><div class="card-head"><h2>Servisler</h2></div><div class="list">${line('E-posta gönderimi', data.mail, 'Ayarlı', 'Kapalı')}${line('Fotoğraf deposu', data.photos, 'Ayarlı', 'Kapalı')}</div></section>
         ${data.mailErrors.length ? `<section class="card card-pad stack"><h2 style="font-size:16px">Son e-posta hataları</h2>${data.mailErrors.map((x) => `<p class="xs muted" style="margin:0;overflow-wrap:anywhere">${esc(x)}</p>`).join('')}</section>` : ''}`;
-    } else if (tab === 'uyeler') {
+    } else if (tab === 'istatistik') body = siteCharts(data);
+    else if (tab === 'yetki') body = sitePerms(data);
+    else if (tab === 'uyeler') {
       const last = Math.max(0, Math.ceil(data.total / data.size) - 1);
       const date = (ts) => (ts ? new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }).format(ts) : '—');
       body = `<form class="card card-pad row" data-form="adm-search" style="gap:8px;flex-wrap:wrap"><label class="sr-only" for="adm-q">Üye ara</label><input class="input grow" id="adm-q" name="q" type="search" maxlength="60" value="${esc(a.q)}" placeholder="Ad, kullanıcı adı, e-posta ya da öğrenci no" style="min-width:200px"><button class="btn btn-primary">Ara</button></form>
         <section class="card"><div class="card-head"><h2>Üyeler <span class="muted small">(${num(data.total)})</span></h2></div>
-        ${data.users.length ? `<div class="table-wrap"><table style="min-width:820px"><thead><tr><th>Ad</th><th>E-posta</th><th>Tür</th><th>Bölüm</th><th>Kayıt</th><th>Son giriş</th><th aria-label="İşlemler"></th></tr></thead><tbody>${data.users.map((u) => `<tr><td><b>${esc(u.name)}</b><span class="xs muted" style="display:block">@${esc(u.username)}</span></td><td>${esc(u.email)}${u.verified ? '' : ' <span class="badge amber">Doğrulanmadı</span>'}</td><td>${u.admin ? 'Site yöneticisi' : u.tag ? '<span class="badge green">Admin</span>' : u.kind === 'personel' ? 'Personel' : u.kind === 'sponsor' ? 'Sponsor' : 'Öğrenci'}</td><td>${esc(u.dept || '—')}</td><td>${date(u.created)}</td><td>${date(u.last)}</td><td><div class="stack" style="gap:6px;min-width:96px">${u.admin ? '' : `<button class="btn btn-sm btn-danger" data-action="adm-user-del" data-id="${u.id}" aria-label="${esc(u.name)} adlı üyeyi sil">Üyeyi sil</button>`}<button class="btn btn-sm" data-action="adm-user" data-id="${u.id}" aria-label="${esc(u.name)} bilgileri">Bilgi</button></div></td></tr>`).join('')}</tbody></table></div>` : empty('users', 'Üye bulunamadı', 'Aramayı değiştirip tekrar dene.')}
+        ${data.users.length ? `<div class="table-wrap"><table style="min-width:820px"><thead><tr><th>Ad</th><th>E-posta</th><th>Tür</th><th>Bölüm</th><th>Kayıt</th><th>Son giriş</th><th aria-label="İşlemler"></th></tr></thead><tbody>${data.users.map((u) => `<tr><td><b>${esc(u.name)}</b><span class="xs muted" style="display:block">@${esc(u.username)}</span></td><td>${esc(u.email)}${u.verified ? '' : ' <span class="badge amber">Doğrulanmadı</span>'}</td><td>${u.admin ? 'Site yöneticisi' : u.tag ? `<span class="badge green">${esc(u.tagName || 'Yetkili')}</span>` : u.kind === 'personel' ? 'Personel' : u.kind === 'sponsor' ? 'Sponsor' : 'Öğrenci'}</td><td>${esc(u.dept || '—')}</td><td>${date(u.created)}</td><td>${date(u.last)}</td><td><div class="stack" style="gap:6px;min-width:96px">${u.admin || (look && u.tag) ? '' : `<button class="btn btn-sm btn-danger" data-action="adm-user-del" data-id="${u.id}" aria-label="${esc(u.name)} adlı üyeyi sil">Üyeyi sil</button>`}<button class="btn btn-sm" data-action="adm-user" data-id="${u.id}" aria-label="${esc(u.name)} bilgileri">Bilgi</button></div></td></tr>`).join('')}</tbody></table></div>` : empty('users', 'Üye bulunamadı', 'Aramayı değiştirip tekrar dene.')}
         ${last ? `<div class="row card-pad" style="gap:8px;justify-content:center"><button class="btn btn-sm" data-action="adm-page" data-page="${data.page - 1}" ${data.page ? '' : 'disabled'}>Önceki</button><span class="small muted">${data.page + 1} / ${last + 1}</span><button class="btn btn-sm" data-action="adm-page" data-page="${data.page + 1}" ${data.page < last ? '' : 'disabled'}>Sonraki</button></div>` : ''}</section>`;
     } else body = r.q.get('c') ? commStat(data, a.over) : commStats(data);
     return { title, layout: 'wide',
-      html: top(look ? 'Yalnızca izleme: her şeyi görürsün, değişiklik yapamazsın.' : 'Üyeler, topluluklar ve site durumu.', `<div class="btn-row"><button class="btn" data-action="compose" data-type="announcement" data-community="*">${icon('plus', 'ico-sm')}Duyuru yap</button><button class="btn" data-action="adm-refresh">${icon('refresh', 'ico-sm')}Yenile</button><button class="btn btn-primary" data-action="set-role" data-role="uye">Kişisel sayfama geç</button></div>`) + tabs(TB, tab, '#/yonetici') + `<div class="stack">${body}</div>`,
+      html: top(look ? (window.Auth.account().tag ? esc(window.Auth.account().tag) + ' · ' : '') + 'Yetkilerin: ' + V.permText(window.Auth.account().perms) + '.' : 'Üyeler, topluluklar ve site durumu.', `<div class="btn-row"><button class="btn" data-action="compose" data-type="announcement" data-community="*">${icon('plus', 'ico-sm')}Duyuru yap</button><button class="btn" data-action="adm-refresh">${icon('refresh', 'ico-sm')}Yenile</button><button class="btn btn-primary" data-action="set-role" data-role="uye">Kişisel sayfama geç</button></div>`) + tabs(TB, tab, '#/yonetici') + `<div class="stack">${body}</div>`,
       after: () => { if (look) lookOnly(); if ((!extra || tab === 'sponsorlar') && !data && !a.busy && !a.error) UI.admLoad(need); } };
   };
   // Ay anahtarı (yıl*12+ay) ve Türkçe ay adı: aylık puan raporları için
@@ -1714,8 +1894,8 @@
     const who = (id) => esc(id === state.me ? 'Sen' : (U(id) || {}).name || 'Yönetici');
     const row = (x) => `<div class="list-item app-item task-item${x.done ? ' is-done' : ''}"><button type="button" class="task-check" data-action="task-toggle" data-id="${esc(x.id)}" role="checkbox" aria-checked="${x.done}" aria-label="${esc(x.title)}: ${x.done ? 'yeniden aç' : 'tamamlandı olarak işaretle'}">${icon('check', 'ico-sm')}</button>
       <div class="grow stack" style="gap:6px;min-width:0"><b class="task-title">${esc(x.title)}</b>${x.note ? `<p class="small task-note">${esc(x.note)}</p>` : ''}${x.photos.length ? `<div class="task-photos">${x.photos.map((f, i) => (f.src ? `<button type="button" class="task-photo" data-action="task-photo" data-id="${esc(x.id)}" data-i="${i}" aria-label="Fotoğrafı büyüt"><img src="${esc(f.src)}" alt="${esc(x.title)} fotoğrafı ${i + 1}" loading="lazy"></button>` : '')).join('')}</div>` : ''}<span class="xs muted">${who(x.by)} ekledi · ${timeAgo(x.ts)}${x.done ? ` · ${who(x.doneBy)} tamamladı · ${timeAgo(x.doneAt)}` : ''}</span></div>
-      <div class="btn-row"><button class="btn btn-sm btn-ghost" data-action="task-edit" data-id="${esc(x.id)}" aria-label="${esc(x.title)} işini düzenle">${icon('edit', 'ico-sm')}</button><button class="btn btn-sm btn-ghost" data-action="adm-del" data-id="${esc(x.id)}" aria-label="${esc(x.title)} işini sil">${icon('trash', 'ico-sm')}</button></div></div>`;
-    return `<section class="card"><div class="card-head"><div><h2>Yapılacaklar <span class="muted small">(${open.length})</span></h2><span class="small muted">Yalnızca site yöneticileri görür. Bitince kutucuğu işaretle.</span></div><button class="btn btn-primary" data-action="task-new">${icon('plus', 'ico-sm')}İş ekle</button></div>
+      ${K.can('task') ? `<div class="btn-row"><button class="btn btn-sm btn-ghost" data-action="task-edit" data-id="${esc(x.id)}" aria-label="${esc(x.title)} işini düzenle">${icon('edit', 'ico-sm')}</button><button class="btn btn-sm btn-ghost" data-action="adm-del" data-id="${esc(x.id)}" aria-label="${esc(x.title)} işini sil">${icon('trash', 'ico-sm')}</button></div>` : ''}</div>`;
+    return `<section class="card"><div class="card-head"><div><h2>Yapılacaklar <span class="muted small">(${open.length})</span></h2><span class="small muted">Site yöneticileri ve yetkililer görür. Bitince kutucuğu işaretle.</span></div><button class="btn btn-primary" data-action="task-new">${icon('plus', 'ico-sm')}İş ekle</button></div>
         <div class="list" style="margin-top:6px">${open.map(row).join('') || '<div class="list-item muted">Açık iş yok.</div>'}</div></section>
       ${done.length ? `<section class="card"><div class="card-head"><h2>Tamamlananlar <span class="muted small">(${done.length})</span></h2></div><div class="list" style="margin-top:6px">${done.map(row).join('')}</div></section>` : ''}`;
   }
@@ -1830,7 +2010,7 @@
   V.egitimler = (r) => {
     const all = (state.trainings || []).filter((t) => C(t.community) || t.community === '');
     const mineToApprove = all.filter((t) => t.status === 'pending' && K.isInstructor(t));
-    const myCreated = all.filter((t) => t.createdBy === state.me || (K.isAdmin() && K.MANAGED.includes(t.community)));
+    const myCreated = all.filter((t) => t.createdBy === state.me || K.roleCan(t.community, 'learn'));
     const T2 = [['yayinda', 'Yayındaki eğitimler'], ['kayitlarim', 'Kayıtlarım'], ...(K.isAcademic() || K.isBrand() ? [['onay', `Onayımı bekleyenler${mineToApprove.length ? ` (${mineToApprove.length})` : ''}`]] : []), ...(K.canCreateTraining() ? [['acilan', 'Açtığım eğitimler']] : [])];
     let tab = r.q.get('tab') || (mineToApprove.length ? 'onay' : 'yayinda'); if (!T2.some(([k]) => k === tab)) tab = 'yayinda';
     const now = Date.now();
@@ -1856,7 +2036,7 @@
     if (t.status === 'pending' && K.isInstructor(t)) act = `<button class="btn btn-primary" data-action="training-decide" data-id="${t.id}" data-ok="1">${icon('check', 'ico-sm')}Onayla ve yayınla</button><button class="btn" data-action="training-decide" data-id="${t.id}">Reddet</button>`;
     else if (t.status === 'published' && !past) act = enrolled ? `<button class="btn btn-success" data-action="training-enroll" data-id="${t.id}">${icon('check', 'ico-sm')}Kayıtlısın · iptal et</button>` : full ? '<button class="btn" disabled>Kontenjan dolu</button>' : `<button class="btn btn-primary" data-action="training-enroll" data-id="${t.id}">Kayıt ol</button>`;
     else if (t.status === 'published' && past && enrolled) act = `<a class="btn" href="#/profil?tab=belgeler">${icon('badgeCheck', 'ico-sm')}Sertifikam</a>`;
-    const canDel = LIVE && (t.createdBy === state.me || (K.isAdmin() && K.manages(t.community)));
+    const canDel = LIVE && (t.createdBy === state.me || K.roleCan(t.community, 'learn'));
     act += admBtns(t.id, canDel ? 'e' : 'ed', 'Eğitimi');
     if (canDel) act += `<button class="btn btn-ghost" data-action="training-del" data-id="${t.id}">${icon('trash', 'ico-sm')}Sil</button>`;
     return `<article class="card training-card">${dateBlock(t.start)}<div class="grow stack" style="gap:6px;min-width:0">
@@ -1886,12 +2066,12 @@
               <footer class="mag-foot small muted">${esc(c.name)} e-dergisi · Hazırlayan: ${esc(U(m.by)?.name || c.name)}</footer>
             </div>
           </article>
-          <div class="row pad-x" style="justify-content:flex-end;gap:8px">${admBtns(m.id, K.isAdmin() && K.manages(m.community) ? 'e' : 'ed', 'Sayıyı')}${LIVE && K.isAdmin() && K.manages(m.community) ? `<button class="btn btn-ghost" data-action="mag-del" data-id="${m.id}">${icon('trash', 'ico-sm')}Sil</button>` : ''}<button class="btn" data-action="mag-print">${icon('download', 'ico-sm')}Yazdır / PDF olarak kaydet</button></div>`
+          <div class="row pad-x" style="justify-content:flex-end;gap:8px">${admBtns(m.id, K.roleCan(m.community, 'learn') ? 'e' : 'ed', 'Sayıyı')}${LIVE && K.roleCan(m.community, 'learn') ? `<button class="btn btn-ghost" data-action="mag-del" data-id="${m.id}">${icon('trash', 'ico-sm')}Sil</button>` : ''}<button class="btn" data-action="mag-print">${icon('download', 'ico-sm')}Yazdır / PDF olarak kaydet</button></div>`
       };
     }
     return {
       title: 'E-dergi',
-      html: `<div class="page-head"><div><h1>E-dergi</h1><p>Toplulukların etkinliklerinden hazırladığı dijital dergi sayıları: izlenimler, puanlar, katılımcı yorumları ve sosyal medya paylaşımları.</p></div>${K.isAdmin() ? `<button class="btn btn-primary" data-action="mag-new">${icon('plus')}Yeni sayı hazırla</button>` : ''}</div>
+      html: `<div class="page-head"><div><h1>E-dergi</h1><p>Toplulukların etkinliklerinden hazırladığı dijital dergi sayıları: izlenimler, puanlar, katılımcı yorumları ve sosyal medya paylaşımları.</p></div>${K.commsFor('learn').length ? `<button class="btn btn-primary" data-action="mag-new">${icon('plus')}Yeni sayı hazırla</button>` : ''}</div>
         ${mags.length ? `<div class="grid-cards">${mags.map((m) => { const c = C(m.community); return `<a class="card mag-card" href="#/edergi/${m.id}">${media({ scene: c.scene })}<div class="card-pad stack" style="gap:4px"><span class="xs muted">${esc(c.name)} · ${esc(m.issue)}</span><b>${esc(m.title)}</b><span class="small muted">${m.events.length} etkinlik · ${fmt.short(m.ts)}</span></div></a>`; }).join('')}</div>` : `<div class="card">${empty('file', 'Henüz e-dergi yok', 'Topluluk yöneticileri geçmiş etkinliklerinden bir sayı hazırlayabilir.')}</div>`}`
     };
   };
@@ -1942,7 +2122,7 @@
      Sunucunun gerçekten sakladığı verilerle birebir tutulmalı (server/App_Code/Schema.cs). */
   const PRIVACY = [
     ['Veri sorumlusu', 'Bu site, Ustaworld proje ekibi tarafından işletilen bir test yayınıdır. Veri sorumlusunun açık adı ve iletişim adresi resmî yayından önce bu bölüme eklenecektir.'],
-    ['Hangi verileri saklıyoruz', '<ul><li><b>Hesap:</b> ad soyad, kullanıcı adı, üniversite e-postası, öğrenci numarası (öğrenci e-postasından alınır), şehir, okul / bölüm, yazdıysan telefon, mezuniyet yılı ve tanıtım notu.</li><li><b>Güvenlik:</b> şifrenin geri çevrilemeyen özeti, oturum kaydı, giriş zamanların ve hatalı giriş sayısı.</li><li><b>İçerik:</b> gönderilerin, beğenilerin ve yüklediğin fotoğraflar. Fotoğraflardaki konum ve cihaz bilgisi yüklenmeden önce tarayıcında silinir.</li><li><b>Topluluk:</b> üyeliklerin, başvuruların, görevlerin, etkinlik kayıtların ve kayıt formuna yazdığın yanıtlar.</li><li><b>Mesajlar:</b> kişilerle, topluluk ve proje gruplarında yazdıkların ile gönderdiğin fotoğraf ve PDF’ler. Mesajlar uçtan uca şifreli değildir.</li><li><b>Profil ve bağlantılar:</b> hakkında yazın, profil ve kapak fotoğrafın, eklediğin PDF belgeler, takip ettiklerin, engellediklerin, etiketlerin, kaydettiğin ve gizlediğin gönderiler, taslakların ve ayarların.</li><li><b>Diğer işlemler:</b> proje, eğitim ve ilan başvuruların, etkinlik puanların, şikâyet ve geri bildirimlerin ile bildirimlerin. Reklamlarda yalnızca toplam gösterim ve tıklama sayısı tutulur; kimin tıkladığı yazılmaz.</li></ul>'],
+    ['Hangi verileri saklıyoruz', '<ul><li><b>Hesap:</b> ad soyad, kullanıcı adı, üniversite e-postası, öğrenci numarası (öğrenci e-postasından alınır), şehir, okul / bölüm, yazdıysan telefon, mezuniyet yılı ve tanıtım notu.</li><li><b>Güvenlik:</b> şifrenin geri çevrilemeyen özeti, oturum kaydı, giriş zamanların ve hatalı giriş sayısı.</li><li><b>İçerik:</b> gönderilerin, beğenilerin ve yüklediğin fotoğraflar. Fotoğraflardaki konum ve cihaz bilgisi yüklenmeden önce tarayıcında silinir.</li><li><b>Topluluk:</b> üyeliklerin, başvuruların, görevlerin, etkinlik kayıtların ve kayıt formuna yazdığın yanıtlar.</li><li><b>Mesajlar:</b> kişilerle, topluluk ve proje gruplarında yazdıkların ile gönderdiğin fotoğraf ve PDF’ler. Mesajlar uçtan uca şifreli değildir.</li><li><b>Profil ve bağlantılar:</b> hakkında yazın, profil ve kapak fotoğrafın, eklediğin PDF belgeler, takip ettiklerin, engellediklerin, etiketlerin, seçtiğin ilgi alanları (yalnızca akışını ve Keşfet’i sana göre sıralamak için; başka üyelere gösterilmez, yönetim yalnızca toplam sayıları görür), kaydettiğin ve gizlediğin gönderiler, taslakların ve ayarların.</li><li><b>Diğer işlemler:</b> proje, eğitim ve ilan başvuruların, etkinlik puanların, şikâyet ve geri bildirimlerin ile bildirimlerin. Reklamlarda yalnızca toplam gösterim ve tıklama sayısı tutulur; kimin tıkladığı yazılmaz.</li></ul>'],
     ['Neden işliyoruz', 'Hesabını açmak ve korumak, paylaşımlarını göstermek, topluluk başvurularını ve etkinlik kayıtlarını yürütmek için. Hukuki sebepler: üyelik ilişkisinin kurulması ve yürütülmesi ile hizmetin güvenliğine ilişkin meşru menfaat (KVKK m. 5/2-c ve f). Verilerin reklam amacıyla satılmaz.'],
     ['Kimler görür', '<ul><li>Adın, kullanıcı adın, şehrin, bölümün ve paylaşımların, seçtiğin görünürlüğe göre diğer üyelere görünür.</li><li>Başvurduğun topluluğun lideri, moderatörleri ve danışman akademisyeni başvurunu öğrenci numaranla birlikte görür.</li><li>Etkinlik kayıt yanıtlarını yalnızca etkinliği düzenleyen toplulukların yetkilileri görür.</li><li>Mesajlarını yalnızca o sohbetteki kişiler sitede görür. Sohbetteki biri bir mesajı bildirirse yalnızca o mesaj site yöneticisine gösterilir; sohbetin geri kalanı gösterilmez. Öğrenci numaran, telefonun ve belgelerin Ayarlar’daki profil görünürlüğüne göre açılır; bir ilana başvurursan belgelerini ilan sahibi de görür.</li><li>Şikâyetini, seçtiğin topluluğun yetkilileri adın olmadan, site yöneticisi adınla görür. Geri bildirimlerini site yöneticisi görür.</li><li>Site yöneticisi; üye listesini (ad, kullanıcı adı, e-posta, öğrenci numarası, bölüm, kayıt ve son giriş zamanı), başvuruları ve etkinlik kayıtlarını siteyi yönetmek için görür; paylaşılan içerikleri ve profil bilgilerini düzenleyebilir ya da silebilir. İçerik sahibine bildirim gider.</li></ul>'],
     ['Nerede saklanır', 'Hesap ve içerik verileri barındırma hizmetimizin veritabanında tutulur. Fotoğraflar ve PDF belgeler Cloudflare R2 depolama hizmetinde tutulur; bu hizmetin sunucuları yurt dışında olabilir. Doğrulama ve şifre sıfırlama kodlarını göndermek için e-posta adresin, e-posta gönderim hizmetimize (Brevo; sunucuları yurt dışında olabilir) iletilir. Fotoğraf ve belgeler süreli adreslerle gösterilir; bu adresi eline geçiren biri, süresi dolana kadar (en fazla iki gün) dosyayı açabilir.'],
@@ -1960,5 +2140,5 @@
 
   V.notfound = () => ({ title: 'Bulunamadı', html: `<div class="card">${empty('compass', 'Sayfa bulunamadı', 'Aradığın içerik kaldırılmış ya da taşınmış olabilir.', '<a class="btn btn-primary" href="#/akis">Ana sayfaya dön</a>')}</div>` });
 
-  window.Views = { V, UI, postCard, rail, joinButton, needCard, galleryItems, msgBubble, adCard };
+  window.Views = { V, UI, tagUrl, cap, postCard, rail, joinButton, needCard, galleryItems, msgBubble, adCard };
 })();

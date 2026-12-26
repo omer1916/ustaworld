@@ -2,7 +2,7 @@
 // Yetki her istekte sunucuda yeniden hesaplanır; tarayıcının söylediği rol dikkate alınmaz.
 //   advisor   : yönetici panelinden atanan ya da web.config "Advisors" ayarındaki @uludag.edu.tr personeli; lideri öğrenci numarasıyla atar
 //   (site yöneticisi) : web.config "SiteAdmins" ayarındaki, kodla doğrulanmış e-postalar; bütün topluluklarda advisor yetkisi
-//   (admin etiketi) : site yöneticisinin panelden etiket verdiği hesaplar (dbo.SiteAdmins); paneli yalnızca izler, hiçbir şeyi değiştiremez
+//   (taglar) : panelden tag ya da tek tek yetki verilen hesaplar (dbo.SiteAdmins). Tagların ve aşağıdaki görevlerin ne yapabildiği onaylı yetki formundan gelir (Access.cs)
 //   leader    : üyelik başvurularını onaylar, moderatör atar, etkinlik kayıtlarını onaylar
 //   moderator : etkinlik kayıtlarını görür ve onaylar, bekleyen başvuruları görür
 using System;
@@ -60,20 +60,51 @@ public static class Teams
     }
 
     // Yönetici panelini görebilir mi: site yöneticisi ya da admin etiketli hesap. Yalnızca OKUMA işlemlerinde kullanılır;
-    // değişiklik yapan her işlem IsAdminUser ister.
+    // değişiklik yapan her işlem IsAdminUser ya da Can ister.
     public static bool IsViewer(SqlConnection conn, int me)
     {
-        return IsAdminUser(conn, me) || Tagged(conn).Contains(me);
+        return Can(conn, me, "look");
     }
 
-    // Admin etiketi verilen, e-postası doğrulanmış hesaplar
-    public static HashSet<int> Tagged(SqlConnection conn)
+    // Kişiye tagının dışında tek tek verilen yetkiler (dbo.SiteAdmins.Perms, virgülle ayrılır). "look" saklanmaz, Access.Effective ekler.
+
+    public static List<string> SplitPerms(string s)
     {
-        HashSet<int> ids = new HashSet<int>();
-        using (SqlCommand cmd = new SqlCommand("SELECT s.UserId FROM dbo.SiteAdmins s JOIN dbo.Users u ON u.Id = s.UserId WHERE u.EmailVerified = 1", conn))
-        using (SqlDataReader rd = cmd.ExecuteReader()) while (rd.Read()) ids.Add(rd.GetInt32(0));
-        return ids;
+        List<string> list = new List<string>();
+        string[] parts = (s ?? "").Split(',');
+        foreach (string p in Access.Site) if (p != "look" && Array.IndexOf(parts, p) >= 0) list.Add(p);
+        return list;
     }
+
+    public static List<string> PermsOf(SqlConnection conn, int me)
+    {
+        using (SqlCommand cmd = new SqlCommand("SELECT s.Tag + ':' + s.Perms FROM dbo.SiteAdmins s JOIN dbo.Users u ON u.Id = s.UserId WHERE s.UserId = @me AND u.EmailVerified = 1", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            string s = cmd.ExecuteScalar() as string;
+            if (s == null) return new List<string>();
+            int i = s.IndexOf(':');
+            return Access.Effective(s.Substring(0, i), s.Substring(i + 1));
+        }
+    }
+
+    // Site yöneticisi her yetkiye sahiptir
+    public static bool Can(SqlConnection conn, int me, string perm)
+    {
+        return IsAdminUser(conn, me) || PermsOf(conn, me).Contains(perm);
+    }
+
+    // Tag ya da yetki verilen, e-postası doğrulanmış hesaplar ve taglarının adı (tagı yoksa boş)
+    public static Dictionary<int, string> TagNames(SqlConnection conn)
+    {
+        Dictionary<int, string> r = new Dictionary<int, string>();
+        using (SqlCommand cmd = new SqlCommand("SELECT s.UserId, s.Tag FROM dbo.SiteAdmins s JOIN dbo.Users u ON u.Id = s.UserId WHERE u.EmailVerified = 1", conn))
+        using (SqlDataReader rd = cmd.ExecuteReader())
+            while (rd.Read()) { Access.Tag t = Access.TagOf(rd.GetString(1)); r[rd.GetInt32(0)] = t == null ? "" : t.Name; }
+        return r;
+    }
+
+    public static HashSet<int> Tagged(SqlConnection conn) { return new HashSet<int>(TagNames(conn).Keys); }
 
     // Site yöneticilerinin hesapları
     public static HashSet<int> AdminIds(SqlConnection conn)
@@ -135,19 +166,29 @@ public static class Teams
             using (SqlDataReader rd = cmd.ExecuteReader())
                 while (rd.Read()) if (Social.Communities.ContainsKey(rd.GetString(0))) r[rd.GetString(0)] = rd.GetString(1);
         }
-        foreach (string c in AdvisesOf(conn, me)) r[c] = "advisor";
+        // "admin": site yöneticisi. Her topluluğun danışmanı gibi görünür, ama yetkileri formdan kısılamaz.
+        string top = IsAdminUser(conn, me) ? "admin" : "advisor";
+        foreach (string c in AdvisesOf(conn, me)) r[c] = top;
         return r;
     }
 
-    public static bool CanLead(Dictionary<string, string> roles, string c)
+    // Tarayıcıya giden görev adları
+    public static Dictionary<string, string> Shown(Dictionary<string, string> roles)
     {
-        string v;
-        return roles.TryGetValue(c, out v) && (v == "advisor" || v == "leader");
+        Dictionary<string, string> r = new Dictionary<string, string>();
+        foreach (KeyValuePair<string, string> kv in roles) r[kv.Key] = kv.Value == "admin" ? "advisor" : kv.Value;
+        return r;
+    }
+
+    // Üye listesini görmesi gereken bir işi var mı
+    private static bool NeedsRoster(Dictionary<string, string> roles, string c)
+    {
+        return Access.May(roles, c, "lead") || Access.May(roles, c, "mod") || Access.May(roles, c, "members") || Access.May(roles, c, "tags");
     }
 
     private static bool CanModerateEvent(Dictionary<string, string> roles, Social.EventInfo info)
     {
-        foreach (string c in info.Communities) if (roles.ContainsKey(c)) return true;
+        foreach (string c in info.Communities) if (Access.May(roles, c, "regs")) return true;
         return false;
     }
 
@@ -207,8 +248,15 @@ public static class Teams
         Dictionary<string, string> roles = RolesOf(conn, me);
         Dictionary<string, object> rolesOut = new Dictionary<string, object>();
         List<string> advises = new List<string>();
-        foreach (KeyValuePair<string, string> kv in roles) { rolesOut[kv.Key] = kv.Value; if (kv.Value == "advisor") advises.Add(kv.Key); }
-        r["roles"] = rolesOut;
+        Dictionary<string, object> may = new Dictionary<string, object>();   // topluluk → yapabildikleri (Access.Comm)
+        foreach (KeyValuePair<string, string> kv in Shown(roles)) { rolesOut[kv.Key] = kv.Value; if (kv.Value == "advisor") advises.Add(kv.Key); }
+        foreach (string c in roles.Keys)
+        {
+            List<string> can = new List<string>();
+            foreach (string p in Access.Comm) if (Access.May(roles, c, p)) can.Add(p);
+            may[c] = can;
+        }
+        r["roles"] = rolesOut; r["may"] = may;
         r["advises"] = advises;
 
         // Toplulukların ekibi (lider ve moderatörler) herkese görünür
@@ -229,10 +277,11 @@ public static class Teams
 
         List<string> managed = new List<string>(roles.Keys);
         List<string> led = new List<string>();
-        foreach (string c in managed) if (CanLead(roles, c)) led.Add(c);
+        foreach (string c in managed) if (NeedsRoster(roles, c)) led.Add(c);
         List<string> events = new List<string>();
         foreach (KeyValuePair<string, Social.EventInfo> kv in Social.Events) if (CanModerateEvent(roles, kv.Value)) events.Add(kv.Key);
         r["events"] = EventStore.List(conn, me, roles, events);
+        AddStaff(r, conn, me, events);
 
         Dictionary<string, object> manage = new Dictionary<string, object>();
         List<object> requests = new List<object>();
@@ -295,6 +344,35 @@ public static class Teams
         r["manage"] = manage;
     }
 
+    // Etkinlik ekipleri herkese görünür (topluluk ekibi gibi); kişi görevli olduğu etkinliğin kayıtlarını da görür
+    private static void AddStaff(Dictionary<string, object> r, SqlConnection conn, int me, List<string> events)
+    {
+        Dictionary<string, List<object>> staff = new Dictionary<string, List<object>>();
+        List<string> mine = new List<string>();
+        using (SqlCommand cmd = new SqlCommand("SELECT s.EventId, s.Role, " + PersonCols + " FROM dbo.EventStaff s JOIN dbo.Users u ON u.Id = s.UserId ORDER BY s.CreatedAt", conn))
+        using (SqlDataReader rd = cmd.ExecuteReader())
+            while (rd.Read())
+            {
+                string ev = rd.GetString(0);
+                Dictionary<string, object> p = Person(rd, 2, false);
+                p["role"] = rd.GetString(1);
+                if (!staff.ContainsKey(ev)) staff[ev] = new List<object>();
+                staff[ev].Add(p);
+                if (rd.GetInt32(2) == me) mine.Add(ev);
+            }
+        Dictionary<string, string> may = new Dictionary<string, string>();
+        foreach (string ev in mine)
+        {
+            string role;
+            try { role = EventStore.StaffRole(conn, me, ev, EventStore.Get(conn, ev)); }
+            catch (ApiException) { continue; }
+            if (role.Length == 0) continue;
+            may[ev] = role;
+            if (!events.Contains(ev)) events.Add(ev);
+        }
+        r["eventStaff"] = staff; r["eventMay"] = may;
+    }
+
     /* ---------- işlemler: sonuç güncel state ---------- */
     public static int UserOf(Dictionary<string, object> d)
     {
@@ -310,7 +388,7 @@ public static class Teams
         string c = Social.CommunityOf(d);
         int user = UserOf(d);
         bool ok = Api.Bool(d, "ok");
-        if (!CanLead(RolesOf(conn, me), c)) throw new ApiException(403, Api.Err("Üyelik başvurularını topluluk lideri onaylar."));
+        if (!Access.May(RolesOf(conn, me), c, "members")) throw new ApiException(403, Api.Err("Üyelik başvurularını onaylama yetkin yok."));
         using (SqlCommand cmd = new SqlCommand(ok
             ? "UPDATE dbo.Memberships SET Status = 'member' WHERE UserId = @u AND Community = @c AND Status = 'pending'"
             : "DELETE FROM dbo.Memberships WHERE UserId = @u AND Community = @c AND Status = 'pending'", conn))
@@ -331,7 +409,7 @@ public static class Teams
         string c = Social.CommunityOf(d);
         int user = UserOf(d);
         bool on = Api.Bool(d, "on");
-        if (!CanLead(RolesOf(conn, me), c)) throw new ApiException(403, Api.Err("Moderatörleri yalnızca topluluk lideri seçer."));
+        if (!Access.May(RolesOf(conn, me), c, "mod")) throw new ApiException(403, Api.Err("Moderatör atama yetkin yok."));
         if (on && !Social.IsMember(conn, user, c)) throw new ApiException(400, Api.Err("Moderatör yalnızca topluluk üyeleri arasından seçilir."));
         using (SqlCommand cmd = new SqlCommand(on
             ? "IF NOT EXISTS (SELECT 1 FROM dbo.CommunityRoles WHERE UserId = @u AND Community = @c) INSERT INTO dbo.CommunityRoles (UserId, Community, Role) VALUES (@u, @c, 'moderator')"
@@ -357,7 +435,8 @@ public static class Teams
         int me = Api.RequireUser(ctx, conn);
         string c = Social.CommunityOf(d);
         string no = Api.Str(d, "studentNo").Trim();
-        if (!AdvisesOf(conn, me).Contains(c)) throw new ApiException(403, Api.Err("Yalnızca danışmanı olduğun topluluğun liderini atayabilirsin."));
+        bool may = Access.May(RolesOf(conn, me), c, "lead"), own = may && AdvisesOf(conn, me).Contains(c);
+        if (!may && !Can(conn, me, "roles")) throw new ApiException(403, Api.Err("Bu topluluğun liderini atama yetkin yok."));
         if (!RxStudentNo.IsMatch(no)) throw new ApiException(400, Api.Err("Geçerli bir öğrenci numarası yaz (4–15 harf ya da rakam)."));
         int user = 0;
         using (SqlCommand cmd = new SqlCommand("SELECT TOP 2 Id FROM dbo.Users WHERE StudentNo = @s" + (Mail.Configured ? " AND EmailVerified = 1" : ""), conn))
@@ -371,6 +450,7 @@ public static class Teams
                 if (n > 1) throw new ApiException(409, Api.Err("Bu öğrenci numarası birden fazla hesapta var; site yöneticisine haber ver."));
             }
         }
+        if (!own && user == me) throw new ApiException(403, Api.Err("Kendini lider yapamazsın; bunu site yöneticisi yapar."));
         // İlk istek yalnızca bulunan hesabı gösterir; rol, danışman o hesabı onaylayınca ("confirm" = hesabın kimliği) verilir.
         // E-posta servisi kapalıyken öğrenci numarası kanıt değildir: danışman kişiyi görüp tanımalı.
         int confirm;
@@ -413,7 +493,7 @@ public static class Teams
         int user = UserOf(d);
         bool ok = Api.Bool(d, "ok");
         Social.EventInfo info = EventStore.Get(conn, ev);
-        if (!CanModerateEvent(RolesOf(conn, me), info)) throw new ApiException(403, Api.Err("Kayıtları yalnızca düzenleyen topluluğun yetkilileri onaylar."));
+        if (!CanModerateEvent(RolesOf(conn, me), info) && EventStore.StaffRole(conn, me, ev, info).Length == 0) throw new ApiException(403, Api.Err("Kayıtları yalnızca düzenleyen topluluğun yetkilileri onaylar."));
         int cap = info.Capacity;
         using (SqlCommand cmd = new SqlCommand(ok
             ? "UPDATE dbo.EventRsvps SET Status = 'going', DecidedAt = SYSUTCDATETIME() WHERE UserId = @u AND EventId = @e AND Status IN ('pending', 'rejected') " +
