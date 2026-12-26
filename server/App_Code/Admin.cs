@@ -132,9 +132,29 @@ public static class Admin
                 for (int i = 0; i < rd.FieldCount; i++) n[rd.GetName(i)] = rd.GetInt32(i);
             }
         }
+        p["bio"] = ""; p["photo"] = ""; p["cover"] = "";
+        using (SqlCommand cmd = new SqlCommand("SELECT Bio, Photo, Cover FROM dbo.Prefs WHERE UserId = @u", conn))
+        {
+            cmd.Parameters.AddWithValue("@u", u.Id);
+            using (SqlDataReader rd = cmd.ExecuteReader()) if (rd.Read()) { p["bio"] = rd.GetString(0); p["photo"] = People.Src(rd.GetString(1)); p["cover"] = People.Src(rd.GetString(2)); }
+        }
         p["communities"] = comms; p["roles"] = Teams.RolesOf(conn, u.Id); p["counts"] = n;
         Dictionary<string, object> r = new Dictionary<string, object>();
         r["ok"] = true; r["user"] = p;
+        return r;
+    }
+
+    // Üyenin profilinde paylaştıkları: hakkında yazısı ve fotoğraflar. Diğer yöneticilerin profiline dokunulmaz.
+    public static object ProfileSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        int me = Require(ctx, conn);
+        Accounts.User u = Member(conn, d);
+        if (u.Id != me && u.EmailVerified && Teams.IsSiteAdmin(u.Email)) throw new ApiException(403, Api.Err("Başka bir site yöneticisinin profili buradan değiştirilemez."));
+        People.Moderate(conn, u.Id, Api.Clean(Api.Str(d, "bio"), 160), Api.Bool(d, "noPhoto"), Api.Bool(d, "noCover"));
+        Items.Log(conn, me, "", "@" + u.Username + " profili site yöneticisi tarafından düzenlendi");
+        People.Notice(conn, u.Id, "community", "Site yönetimi profilini düzenledi.", "#/profil", me, "");
+        Dictionary<string, object> r = new Dictionary<string, object>();
+        r["ok"] = true;
         return r;
     }
 

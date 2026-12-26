@@ -203,6 +203,40 @@ public static class Chat
         return Mark(conn, Api.RequireUser(ctx, conn), d, "Muted = @v", Api.Bool(d, "on") ? 1 : 0);
     }
 
+    /* ---------- mesaj şikâyeti ----------
+       Bildiren kişi sohbette olmalı. Şikâyete yalnızca seçilen mesaj kopyalanır; sohbetin geri kalanı yöneticiye açılmaz. */
+    public static void Reported(SqlConnection conn, int me, long id, Dictionary<string, object> x)
+    {
+        string conv, key;
+        using (SqlCommand cmd = new SqlCommand("SELECT Conv, UserId, Body, FileKey, FileName FROM dbo.Messages WHERE Id = @id", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            using (SqlDataReader rd = cmd.ExecuteReader())
+            {
+                if (!rd.Read()) throw new ApiException(404, Api.Err("Mesaj bulunamadı."));
+                conv = rd.GetString(0); key = rd.GetString(3);
+                x["user"] = rd.GetInt32(1); x["message"] = rd.GetString(2); x["file"] = key; x["fileName"] = key.Length > 0 ? rd.GetString(4) : ""; x["pdf"] = Uploads.IsPdf(key);
+            }
+        }
+        int other;
+        Require(conn, me, conv, out other);
+        if ((int)x["user"] == me) throw new ApiException(400, Api.Err("Kendi mesajını bildiremezsin."));
+        x["msg"] = id;
+        x["place"] = conv[0] == 'u' ? "Özel mesaj" : conv[0] == 'c' ? "Topluluk sohbeti" : "Proje sohbeti";
+    }
+
+    // Şikâyet üzerine mesajı siler (Items.ActReport; yalnızca site yöneticisi)
+    public static void Remove(SqlConnection conn, long id)
+    {
+        string key;
+        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Messages OUTPUT DELETED.FileKey WHERE Id = @id", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            key = cmd.ExecuteScalar() as string;
+        }
+        if (!string.IsNullOrEmpty(key)) { Uploads.Remove(conn, key); Uploads.Sweep(); }
+    }
+
     // Yalnızca kendi satırı değişir
     private static object Mark(SqlConnection conn, int me, Dictionary<string, object> d, string set, long v)
     {

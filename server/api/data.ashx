@@ -53,6 +53,7 @@ public class DataHandler : IHttpHandler
                         case "admin-overview": result = Admin.Overview(ctx, conn); break;
                         case "admin-users": result = Admin.Users(ctx, conn, body); break;
                         case "admin-user": result = Admin.UserInfo(ctx, conn, body); break;
+                        case "admin-profile": result = Admin.ProfileSet(ctx, conn, body); break;
                         case "admin-user-del": result = Admin.UserDelete(ctx, conn, body); break;
                         case "admin-communities": result = Admin.Communities(ctx, conn); break;
                         case "admin-community": result = Admin.Community(ctx, conn, body); break;
@@ -60,6 +61,7 @@ public class DataHandler : IHttpHandler
                         case "admin-advisor": result = Admin.AdvisorSet(ctx, conn, body); break;
                         case "item-save": result = Items.Save(ctx, conn, body); break;
                         case "item-act": result = Items.Act(ctx, conn, body); break;
+                        case "item-edit": result = Items.AdminEdit(ctx, conn, body); break;
                         case "item-del": result = Items.Delete(ctx, conn, body); break;
                         case "ad-hit": result = Items.AdHit(ctx, conn, body); break;
                         case "sponsor-add": result = Items.SponsorAdd(ctx, conn, body); break;

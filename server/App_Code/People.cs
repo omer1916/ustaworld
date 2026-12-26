@@ -472,6 +472,23 @@ public static class People
         });
     }
 
+    // Site yöneticisi: üyenin hakkında yazısını değiştirir, profil / kapak fotoğrafını kaldırır (yetki Admin.ProfileSet'te denetlenir)
+    public static void Moderate(SqlConnection conn, int user, string bio, bool noPhoto, bool noCover)
+    {
+        List<string> gone = new List<string>();
+        using (SqlCommand cmd = new SqlCommand("INSERT INTO dbo.Prefs (UserId) SELECT @u WHERE NOT EXISTS (SELECT 1 FROM dbo.Prefs WITH (UPDLOCK, HOLDLOCK) WHERE UserId = @u); UPDATE dbo.Prefs SET Bio = @b, Photo = CASE WHEN @p = 1 THEN '' ELSE Photo END, Cover = CASE WHEN @c = 1 THEN '' ELSE Cover END " +
+            "OUTPUT DELETED.Photo, DELETED.Cover WHERE UserId = @u", conn))
+        {
+            cmd.Parameters.AddWithValue("@u", user);
+            cmd.Parameters.Add("@b", SqlDbType.NVarChar, 160).Value = bio;
+            cmd.Parameters.Add("@p", SqlDbType.Bit).Value = noPhoto; cmd.Parameters.Add("@c", SqlDbType.Bit).Value = noCover;
+            using (SqlDataReader rd = cmd.ExecuteReader())
+                if (rd.Read()) { if (noPhoto) gone.Add(rd.GetString(0)); if (noCover) gone.Add(rd.GetString(1)); }
+        }
+        foreach (string k in gone) if (k.Length > 0) Uploads.Remove(conn, k);
+        if (gone.Count > 0) Uploads.Sweep();
+    }
+
     // Profil ya da kapak fotoğrafı; key boşsa kaldırılır
     public static object PhotoSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {

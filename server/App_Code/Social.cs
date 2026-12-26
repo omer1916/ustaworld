@@ -86,6 +86,7 @@ public static class Social
         }
         r["memberships"] = mine;
         r["memberCounts"] = counts;
+        r["requests"] = Requests(conn, me);
 
         Dictionary<string, object> rsvp = new Dictionary<string, object>();
         using (SqlCommand cmd = new SqlCommand(
@@ -113,6 +114,21 @@ public static class Social
         r["chat"] = Chat.Load(conn, me, 0, ids);
         People.AddTo(r, conn, me, ids);
         Uploads.SweepIdle();
+        return r;
+    }
+
+    // Kişinin onay bekleyen isteklerinin tarihi: c:<topluluk> · e:<etkinlik> · p:<proje>
+    private static Dictionary<string, object> Requests(SqlConnection conn, int me)
+    {
+        Dictionary<string, object> r = new Dictionary<string, object>();
+        using (SqlCommand cmd = new SqlCommand(
+            "SELECT 'c:' + Community, CreatedAt FROM dbo.Memberships WHERE UserId = @me AND Status = 'pending' " +
+            "UNION ALL SELECT 'e:' + EventId, CreatedAt FROM dbo.EventRsvps WHERE UserId = @me AND Status = 'pending' " +
+            "UNION ALL SELECT 'p:' + CAST(ItemId AS VARCHAR(10)), CreatedAt FROM dbo.ItemLinks WHERE UserId = @me AND Kind = 'request'", conn))
+        {
+            cmd.Parameters.AddWithValue("@me", me);
+            using (SqlDataReader rd = cmd.ExecuteReader()) while (rd.Read()) r[rd.GetString(0)] = Api.Ms(rd.GetDateTime(1));
+        }
         return r;
     }
 
@@ -298,14 +314,15 @@ public static class Social
         int me = Api.RequireUser(ctx, conn);
         int id = PostId(d);
         // Düzenlemede fotoğraf yalnızca çıkarılabilir; yeni fotoğraf yeni gönderiyle paylaşılır
-        List<string> current = new List<string>(SplitMedia(MediaOf(conn, me, id)));
+        int owner; string where;
+        List<string> current = new List<string>(SplitMedia(MediaOf(conn, me, id, out owner, out where)));
         List<string> media = MediaKeys(d);
         foreach (string k in media) if (!current.Contains(k)) throw new ApiException(400, Api.Err("Düzenlerken yeni fotoğraf eklenemez; yeni gönderi paylaş."));
         string text, vis, location, feeling;
         ReadPostFields(d, media.Count > 0, out text, out vis, out location, out feeling);
         using (SqlCommand cmd = new SqlCommand(
             "UPDATE dbo.Posts SET Media = @m, Text = @t, Visibility = CASE WHEN Community = '*' THEN N'Herkese açık' WHEN Community = '' AND @v = N'Topluluk üyeleri' THEN N'Herkese açık' ELSE @v END, " +
-            "Location = @l, Feeling = @f, EditedAt = SYSUTCDATETIME() WHERE Id = @id AND UserId = @me", conn))
+            "Location = @l, Feeling = @f, EditedAt = SYSUTCDATETIME() WHERE Id = @id AND UserId = @o", conn))
         {
             cmd.Parameters.Add("@m", SqlDbType.NVarChar, 1000).Value = string.Join("|", media);
             cmd.Parameters.Add("@t", SqlDbType.NVarChar, 2000).Value = text;
@@ -313,11 +330,17 @@ public static class Social
             cmd.Parameters.Add("@l", SqlDbType.NVarChar, 80).Value = location;
             cmd.Parameters.Add("@f", SqlDbType.NVarChar, 40).Value = feeling;
             cmd.Parameters.AddWithValue("@id", id);
-            cmd.Parameters.AddWithValue("@me", me);
+            cmd.Parameters.AddWithValue("@o", owner);
             if (cmd.ExecuteNonQuery() == 0) throw new ApiException(403, Api.Err("Yalnızca kendi gönderini düzenleyebilirsin."));
         }
         foreach (string k in current) if (!media.Contains(k)) Uploads.Remove(conn, k);
         Uploads.Sweep();
+        if (owner != me)
+        {
+            Items.Log(conn, me, where, People.NameOf(conn, owner) + " kişisinin gönderisi site yöneticisi tarafından düzenlendi");
+            People.Notice(conn, owner, "community", "Site yönetimi bir gönderini düzenledi.", "#/akis", 0, "");
+            if (!CanSee(conn, me, id)) return Ok();
+        }
         return OnePost(conn, me, id);
     }
 
@@ -325,28 +348,44 @@ public static class Social
     {
         int me = Api.RequireUser(ctx, conn);
         int id = PostId(d);
-        string[] media = SplitMedia(MediaOf(conn, me, id));
-        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Posts WHERE Id = @id AND UserId = @me", conn))
-        {
-            cmd.Parameters.AddWithValue("@id", id);
-            cmd.Parameters.AddWithValue("@me", me);
-            if (cmd.ExecuteNonQuery() == 0) throw new ApiException(403, Api.Err("Yalnızca kendi gönderini silebilirsin."));
-        }
-        foreach (string k in media) Uploads.Remove(conn, k);
-        Uploads.Sweep();
+        RemovePost(conn, me, id);
         return Ok();
     }
 
-    // Kendi gönderisinin fotoğraf listesi; gönderi yoksa ya da başkasınınsa 403
-    private static string MediaOf(SqlConnection conn, int me, int id)
+    // Gönderiyi fotoğraflarıyla siler: yazarı ya da site yöneticisi
+    public static void RemovePost(SqlConnection conn, int me, int id)
     {
-        using (SqlCommand cmd = new SqlCommand("SELECT Media FROM dbo.Posts WHERE Id = @id AND UserId = @me", conn))
+        int owner; string where;
+        string[] media = SplitMedia(MediaOf(conn, me, id, out owner, out where));
+        using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Posts WHERE Id = @id AND UserId = @o", conn))
+        {
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@o", owner);
+            if (cmd.ExecuteNonQuery() == 0) throw new ApiException(404, Api.Err("Gönderi bulunamadı; silinmiş olabilir."));
+        }
+        foreach (string k in media) Uploads.Remove(conn, k);
+        Uploads.Sweep();
+        if (owner == me) return;
+        Items.Log(conn, me, where, People.NameOf(conn, owner) + " kişisinin gönderisi site yöneticisi tarafından silindi");
+        People.Notice(conn, owner, "community", "Site yönetimi bir gönderini kaldırdı.", "#/sss", 0, "");
+    }
+
+    // Kendi gönderisinin fotoğraf listesi; başkasınınkine yalnızca site yöneticisi dokunabilir, diğerlerine 403
+    private static string MediaOf(SqlConnection conn, int me, int id, out int owner, out string community)
+    {
+        bool admin = Teams.IsAdminUser(conn, me);
+        using (SqlCommand cmd = new SqlCommand("SELECT Media, UserId, Community FROM dbo.Posts WHERE Id = @id AND (UserId = @me OR @admin = 1)", conn))
         {
             cmd.Parameters.AddWithValue("@id", id);
             cmd.Parameters.AddWithValue("@me", me);
-            object v = cmd.ExecuteScalar();
-            if (v == null) throw new ApiException(403, Api.Err("Yalnızca kendi gönderini değiştirebilirsin."));
-            return (string)v;
+            cmd.Parameters.Add("@admin", SqlDbType.Bit).Value = admin;
+            using (SqlDataReader rd = cmd.ExecuteReader())
+            {
+                if (!rd.Read()) throw admin ? new ApiException(404, Api.Err("Gönderi bulunamadı; silinmiş olabilir.")) : new ApiException(403, Api.Err("Yalnızca kendi gönderini değiştirebilirsin."));
+                owner = rd.GetInt32(1);
+                community = Communities.ContainsKey(rd.GetString(2)) ? rd.GetString(2) : "";
+                return rd.GetString(0);
+            }
         }
     }
 
@@ -455,13 +494,18 @@ public static class Social
         return MembershipResult(conn, me, c);
     }
 
-    // Ayrılma ya da bekleyen isteği geri çekme
+    // Ayrılma ya da bekleyen isteği geri çekme. "pending" gelirse yalnızca bekleyen istek silinir:
+    // istek o arada onaylandıysa kişi topluluktan çıkmış olmaz.
     public static object Leave(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
         int me = Api.RequireUser(ctx, conn);
         string c = CommunityOf(d);
         using (SqlCommand cmd = new SqlCommand(
-            "DELETE FROM dbo.Memberships WHERE UserId = @me AND Community = @c; DELETE FROM dbo.CommunityRoles WHERE UserId = @me AND Community = @c AND Role <> 'advisor'", conn))
+            (Api.Bool(d, "pending")
+                ? "DELETE FROM dbo.Memberships WHERE UserId = @me AND Community = @c AND Status = 'pending'; "
+                : "DELETE FROM dbo.Memberships WHERE UserId = @me AND Community = @c; DELETE FROM dbo.CommunityRoles WHERE UserId = @me AND Community = @c AND Role <> 'advisor'; ") +
+            // Yetkililere giden "başvuru yaptı" bildirimi de kalkar
+            "IF NOT EXISTS (SELECT 1 FROM dbo.Memberships WHERE UserId = @me AND Community = @c) DELETE FROM dbo.Notices WHERE WhoId = @me AND Community = @c AND Kind = 'request'", conn))
         {
             cmd.Parameters.AddWithValue("@me", me);
             cmd.Parameters.Add("@c", SqlDbType.VarChar, 40).Value = c;

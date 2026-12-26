@@ -310,8 +310,9 @@ public static class Items
                 "OR (i.Kind = 'template' AND " + inRoles + ") " +
                 "OR (i.Kind IN ('audit', 'report') AND (@admin = 1 OR " + inRoles + ")) " +
                 "OR (i.Kind = 'feedback' AND (@admin = 1 OR i.OwnerId = @me)) " +
+                "OR (i.Kind = 'task' AND @admin = 1) " +
                 "OR (i.Kind = 'doc' AND i.OwnerId = @me)) x " +
-                "WHERE x.N <= CASE x.Kind WHEN 'rating' THEN 2000 WHEN 'pledge' THEN 1000 WHEN 'tag' THEN 300 WHEN 'audit' THEN 100 ELSE 200 END ORDER BY x.Id DESC";
+                "WHERE x.N <= CASE x.Kind WHEN 'rating' THEN 2000 WHEN 'pledge' THEN 1000 WHEN 'tag' THEN 300 WHEN 'audit' THEN 100 WHEN 'task' THEN 500 ELSE 200 END ORDER BY x.Id DESC";
             cmd.Parameters.AddWithValue("@me", me);
             cmd.Parameters.Add("@admin", SqlDbType.Bit).Value = admin;
             cmd.Parameters.Add("@u", SqlDbType.VarChar, 40).Value = "u" + me;
@@ -327,8 +328,20 @@ public static class Items
                     o["id"] = x.Id; o["kind"] = x.Kind; o["owner"] = owner; o["community"] = x.Community; o["ref"] = x.Ref; o["status"] = x.Status;
                     o["ts"] = Api.Ms(rd.GetDateTime(8)); o["updated"] = Api.Ms(rd.GetDateTime(9)); if (x.Ends.HasValue) o["ends"] = Api.Ms(x.Ends);
                     if (x.Kind == "ad" && (x.Owner == me || admin)) { o["views"] = rd.GetInt32(10); o["clicks"] = rd.GetInt32(11); }
-                    foreach (string k in new string[] { "photo", "cover", "shot", "key" })
+                    foreach (string k in new string[] { "photo", "cover", "shot", "key", "file" })
                         if (x.Data.ContainsKey(k)) x.Data[k] = People.Src(S(x.Data, k));
+                    if (x.Kind == "task")
+                    {
+                        List<object> shots = new List<object>();
+                        foreach (string k in Photos(x))
+                        {
+                            Dictionary<string, object> ph = new Dictionary<string, object>();
+                            ph["key"] = k; ph["src"] = People.Src(k);
+                            shots.Add(ph);
+                        }
+                        x.Data["photos"] = shots;
+                        if (I(x.Data, "doneBy") > 0) ids.Add(I(x.Data, "doneBy"));
+                    }
                     o["data"] = x.Data;
                     if (owner > 0 && x.Kind != "page" && x.Kind != "ad") ids.Add(owner);
                     if (x.Kind == "report" && I(x.Data, "user") > 0) ids.Add(I(x.Data, "user"));
@@ -402,6 +415,7 @@ public static class Items
                 case "rating": SaveRating(conn, w, d); break;
                 case "comm": SaveComm(conn, w, d); break;
                 case "site": SaveSite(conn, w, d); break;
+                case "task": SaveTask(conn, w, d); break;
                 default: throw Bad("Geçersiz istek.");
             }
             return 0;
@@ -667,6 +681,15 @@ public static class Items
                     }
             }
         }
+        else if (what == "message")
+        {
+            // Mesaj şikâyeti topluluk yetkililerine değil yalnızca site yöneticilerine gider
+            long id;
+            if (!long.TryParse(Api.Str(d, "target"), out id)) throw Bad("Geçersiz mesaj.");
+            Chat.Reported(conn, w.Id, id, x);
+            c = "";
+            x["target"] = "Mesaj · " + People.NameOf(conn, (int)x["user"]);
+        }
         else if (what == "user")
         {
             Accounts.User u = Accounts.ById(conn, Teams.UserOf(d));
@@ -773,6 +796,160 @@ public static class Items
         Put(conn, x);
     }
 
+    /* ---------- site yöneticilerinin yapılacaklar listesi ----------
+       Yalnızca yöneticiler görür ve değiştirir. Durum: open · done (işaretlenip kapatıldı). */
+    private const int TaskPhotos = 6;
+
+    private static List<string> Photos(Item x)
+    {
+        List<string> keys = new List<string>();
+        foreach (object o in Seq(x.Data, "photos")) if (o is string) keys.Add((string)o);
+        return keys;
+    }
+
+    private static void SaveTask(SqlConnection conn, Who w, Dictionary<string, object> d)
+    {
+        if (!w.Admin) throw No("Yapılacaklar listesi yalnızca site yöneticilerine açık.");
+        Item x = Api.Str(d, "id").Length > 0 ? Need(conn, d, "task") : null;
+        string title = Text(d, "title", 2, 120, "Yapılacak iş", false), note = Text(d, "note", 0, 1000, "Not", true);
+        List<string> old = x == null ? new List<string>() : Photos(x), keys = new List<string>();
+        foreach (object o in Seq(d, "photos"))
+        {
+            string k = o as string;
+            if (!Uploads.IsKey(k)) throw Bad("Geçersiz fotoğraf.");
+            if (!keys.Contains(k)) keys.Add(k);
+        }
+        if (keys.Count > TaskPhotos) throw Bad("Bir işe en fazla " + TaskPhotos + " fotoğraf eklenebilir.");
+        foreach (string k in keys) if (!old.Contains(k) && !Uploads.Attach(conn, null, w.Id, k, Uploads.OfUser)) throw Bad("Fotoğraf bulunamadı; yeniden seç.");
+        Dictionary<string, object> v = x == null ? New() : x.Data;
+        v["title"] = title; v["note"] = note; v["photos"] = keys;
+        if (x == null)
+        {
+            Add(conn, null, "task", w.Id, "", "", "open", v, null);
+            People.NoticeAdmins(conn, "request", "yapılacaklar listesine ekledi: " + title, "#/yonetici?tab=yapilacak", w.Id);
+            return;
+        }
+        Put(conn, x);
+        bool gone = false;
+        foreach (string k in old) if (!keys.Contains(k)) { Uploads.Remove(conn, k); gone = true; }
+        if (gone) Uploads.Sweep();
+    }
+
+    private static void ActTask(SqlConnection conn, Who w, Item x, string act)
+    {
+        if (!w.Admin) throw No("Yapılacaklar listesi yalnızca site yöneticilerine açık.");
+        if (act != "done" && act != "open") throw Bad("Geçersiz istek.");
+        if (x.Status == act) return;
+        x.Status = act;
+        if (act == "done") { x.Data["doneBy"] = w.Id; x.Data["doneAt"] = Api.Ms(DateTime.UtcNow); }
+        else { x.Data.Remove("doneBy"); x.Data.Remove("doneAt"); }
+        Put(conn, x);
+        if (act == "done") People.NoticeAdmins(conn, "request", "işi tamamladı: " + S(x.Data, "title"), "#/yonetici?tab=yapilacak", w.Id);
+    }
+
+    /* ---------- site yöneticisi: başkasının paylaştığı içeriği düzenleme ----------
+       Sahibi değişmez; işlem denetim kaydına yazılır ve sahibine bildirilir. */
+    private static readonly Dictionary<string, string> KindNames = Names();
+    private static Dictionary<string, string> Names()
+    {
+        Dictionary<string, string> n = new Dictionary<string, string>();
+        n["need"] = "Sponsor ihtiyacı"; n["pledge"] = "Sponsor desteği"; n["listing"] = "İlan"; n["ad"] = "Reklam"; n["promo"] = "Öne çıkarma"; n["page"] = "Sponsor sayfası";
+        n["training"] = "Eğitim"; n["project"] = "Proje"; n["magazine"] = "E-dergi"; n["tag"] = "Etiket"; n["template"] = "Form şablonu"; n["report"] = "Şikâyet";
+        n["feedback"] = "Geri bildirim"; n["doc"] = "Belge"; n["rating"] = "Değerlendirme"; n["task"] = "Yapılacak iş";
+        return n;
+    }
+    private static string LabelOf(Item x)
+    {
+        foreach (string k in new string[] { "title", "name", "subject", "target", "text" }) if (S(x.Data, k).Length > 0) return S(x.Data, k);
+        return "";
+    }
+
+    // Tarih değiştirilmediyse (geçmiş olsa da) olduğu gibi kalır
+    private static DateTime Keep(Dictionary<string, object> d, string k, DateTime? old, int days, string what)
+    {
+        if (old.HasValue && Api.Str(d, k) == Api.Ms(old).ToString(CultureInfo.InvariantCulture)) return old.Value;
+        return When(d, k, days, what);
+    }
+
+    public static object AdminEdit(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
+    {
+        Who w = Me(ctx, conn);
+        if (!w.Admin) throw No("Bunu yalnızca site yöneticisi düzenleyebilir.");
+        Db.Held(conn, Gate, delegate
+        {
+            Item x = Need(conn, d, null);
+            Dictionary<string, object> v = x.Data;
+            switch (x.Kind)
+            {
+                case "need":
+                {
+                    string before = S(v, "desc");
+                    v["title"] = Text(d, "title", 3, 80, "İhtiyaç başlığı", false); v["category"] = Text(d, "category", 1, 30, "Tür", false);
+                    string desc = Text(d, "desc", 0, 500, "Açıklama", true);
+                    v["desc"] = desc.Length > 0 ? desc : v["title"];
+                    v["goal"] = Num(d, "goal", Math.Max(1, I(v, "progress") + Pending(conn, x.Id)), 100000, "Hedef miktar");
+                    x.Ends = Keep(d, "deadline", x.Ends, 366, "Son tarih");
+                    // Akıştaki gönderisi hâlâ eski açıklamayı taşıyorsa o da güncellenir
+                    using (SqlCommand cmd = new SqlCommand("UPDATE dbo.Posts SET Text = @t, EditedAt = SYSUTCDATETIME() WHERE EventId = @r AND Kind = 'sponsor' AND Text = @b AND Text <> @t", conn))
+                    {
+                        cmd.Parameters.Add("@t", SqlDbType.NVarChar, 2000).Value = v["desc"];
+                        cmd.Parameters.Add("@b", SqlDbType.NVarChar, 2000).Value = before;
+                        cmd.Parameters.Add("@r", SqlDbType.VarChar, 24).Value = "i" + x.Id;
+                        cmd.ExecuteNonQuery();
+                    }
+                    break;
+                }
+                case "listing":
+                    v["title"] = Text(d, "title", 5, 80, "Başlık", false); v["desc"] = Text(d, "desc", 20, 600, "Açıklama", true);
+                    v["type"] = Pick(d, "type", JobTypes); v["mode"] = Pick(d, "mode", JobModes); v["city"] = Text(d, "city", 0, 30, "Şehir", false);
+                    x.Ends = Keep(d, "deadline", x.Ends, 183, "Son başvuru");
+                    break;
+                case "ad":
+                    v["title"] = Text(d, "title", 4, 60, "Başlık", false); v["text"] = Text(d, "text", 15, 220, "Metin", false); v["url"] = Https(d, "url"); v["cta"] = Pick(d, "cta", AdCtas);
+                    break;
+                case "training":
+                {
+                    object st; v.TryGetValue("start", out st);
+                    DateTime? start = st == null ? (DateTime?)null : new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(Convert.ToDouble(st, CultureInfo.InvariantCulture));
+                    v["title"] = Text(d, "title", 4, 80, "Eğitim adı", false); v["desc"] = Text(d, "desc", 15, 400, "Açıklama", true);
+                    v["hours"] = Num(d, "hours", 1, 40, "Süre"); v["seats"] = Num(d, "seats", Math.Max(1, Links(conn, x.Id, "enroll")), 1000, "Kontenjan");
+                    v["start"] = Api.Ms(Keep(d, "start", start, 366, "Tarih"));
+                    break;
+                }
+                case "project":
+                    v["title"] = Text(d, "title", 4, 70, "Proje adı", false); v["desc"] = Text(d, "desc", 15, 500, "Açıklama", true);
+                    break;
+                case "magazine":
+                    v["title"] = Text(d, "title", 3, 70, "Başlık", false); v["issue"] = Text(d, "issue", 1, 30, "Sayı", false); v["intro"] = Text(d, "intro", 20, 800, "Giriş yazısı", true);
+                    break;
+                case "page":
+                    v["name"] = Text(d, "name", 2, 40, "Sayfa adı", false); v["category"] = Text(d, "category", 0, 40, "Kategori", false);
+                    v["desc"] = Text(d, "desc", 0, 400, "Açıklama", true); v["city"] = Text(d, "city", 0, 30, "Şehir", false);
+                    if (Api.Bool(d, "noPhoto")) SwapFile(conn, x, "photo", "", w.Id, Uploads.OfUser);
+                    if (Api.Bool(d, "noCover")) SwapFile(conn, x, "cover", "", w.Id, Uploads.OfUser);
+                    break;
+                case "pledge": v["note"] = Text(d, "note", 0, 400, "Not", true); break;
+                case "rating": v["text"] = Text(d, "text", 0, 500, "Yorum", true); break;
+                case "doc": v["title"] = Text(d, "title", 2, 60, "Başlık", false); break;
+                default: throw Bad("Bu kayıt düzenlenemez.");
+            }
+            Put(conn, x);
+            Told(conn, w, x, "düzenledi", "düzenlendi");
+            return 0;
+        });
+        return Social.State(ctx, conn);
+    }
+
+    private static void Told(SqlConnection conn, Who w, Item x, string did, string done)
+    {
+        string label = LabelOf(x), name = KindNames[x.Kind];
+        if (label.Length > 80) label = label.Substring(0, 80) + "…";
+        Log(conn, w.Id, x.Community, name + " site yöneticisi tarafından " + done + (label.Length > 0 ? ": " + label : ""));
+        // Şikâyet, geri bildirim ve yapılacak iş kaydı silinince gönderene bildirim gitmez
+        if (x.Owner != w.Id && x.Kind != "report" && x.Kind != "feedback" && x.Kind != "task")
+            People.Notice(conn, x.Owner, "community", "Site yönetimi bir içeriğini " + did + ": " + name + (label.Length > 0 ? " · " + label : ""), "#/bildirimler", 0, "");
+    }
+
     /* ---------- karar ve durum işlemleri ---------- */
     public static object Act(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
@@ -794,6 +971,7 @@ public static class Items
                 case "tag": ActTag(conn, w, x, act, d); break;
                 case "report": ActReport(conn, w, x, act); break;
                 case "feedback": ActFeedback(conn, w, x, d); break;
+                case "task": ActTask(conn, w, x, act); break;
                 default: throw Bad("Geçersiz istek.");
             }
             return 0;
@@ -976,7 +1154,20 @@ public static class Items
         if (!w.Admin && !w.Staff(x.Community)) throw No("Şikâyetleri topluluğun yetkilileri inceler.");
         if (Array.IndexOf(Verdicts, act) < 0) throw Bad("Geçersiz karar.");
         // Durum sütunu ASCII ve kısa: karar metni Data'da
-        x.Status = "done"; x.Data["verdict"] = act; Put(conn, x);
+        x.Status = "done"; x.Data["verdict"] = act;
+        // Site yöneticisi "Kaldır" derse şikâyet edilen gönderi ya da mesaj da silinir
+        if (w.Admin && act == "Kaldırıldı")
+        {
+            object m;
+            if (I(x.Data, "post") > 0) { try { Social.RemovePost(conn, w.Id, I(x.Data, "post")); } catch (ApiException ex) { if (ex.Status != 404) throw; } }
+            else if (x.Data.TryGetValue("msg", out m) && m != null)
+            {
+                Chat.Remove(conn, Convert.ToInt64(m, CultureInfo.InvariantCulture));
+                x.Data["file"] = "";
+                People.Notice(conn, I(x.Data, "user"), "community", "Site yönetimi şikâyet üzerine bir mesajını kaldırdı.", "#/sss", 0, "");
+            }
+        }
+        Put(conn, x);
         Log(conn, w.Id, x.Community, S(x.Data, "target") + ": " + act.ToLower(new CultureInfo("tr-TR")) + " (" + S(x.Data, "reason") + ")");
         if (act == "Uyarı verildi" && I(x.Data, "user") > 0) People.Notice(conn, I(x.Data, "user"), "community", "Bir paylaşımın ya da davranışın şikâyet edildi. Topluluk kurallarına uyman rica olunur.", "#/sss", 0, x.Community);
         People.Notice(conn, x.Owner, "community", "Şikâyetin incelendi: " + S(x.Data, "target") + " · " + act.ToLower(new CultureInfo("tr-TR")), "#/bildirimler", 0, "");
@@ -1010,7 +1201,13 @@ public static class Items
                 case "doc": ok = x.Owner == w.Id; break;
                 default: ok = false; break;
             }
+            // Site yöneticisi paylaşılan her kaydı silebilir; denetim kayıtları, sayfa ve site ayarları silinmez
+            bool byAdmin = w.Admin && x.Owner != w.Id && KindNames.ContainsKey(x.Kind) && x.Kind != "page";
+            ok = ok || byAdmin || (w.Admin && (x.Kind == "task" || x.Kind == "report" || x.Kind == "feedback" || x.Kind == "rating" || x.Kind == "promo"));
             if (!ok) throw No("Bunu silemezsin.");
+            // Onaylanmış destek silinince karşılanan miktardan da düşülür
+            Item need = x.Kind == "pledge" && x.Status == "approved" ? Get(conn, IdOf(x.Ref)) : null;
+            if (need != null) { need.Data["progress"] = Math.Max(0, I(need.Data, "progress") - I(x.Data, "approved")); Put(conn, need); }
             using (SqlTransaction tx = conn.BeginTransaction())
             {
                 using (SqlCommand cmd = new SqlCommand("DELETE FROM dbo.Items WHERE Id = @id; DELETE FROM dbo.Items WHERE Ref = @r AND Kind IN ('pledge', 'promo');" +
@@ -1025,8 +1222,11 @@ public static class Items
                 tx.Commit();
             }
             if (x.Kind == "doc") Uploads.Remove(conn, S(x.Data, "key"));
-            if (x.Kind == "doc" || x.Kind == "need") Uploads.Sweep();
-            if (x.Community.Length > 0) Log(conn, w.Id, x.Community, "Silindi: " + (S(x.Data, "title") + S(x.Data, "name")));
+            if (x.Kind == "report" && S(x.Data, "shot").Length > 0) Uploads.Remove(conn, S(x.Data, "shot"));
+            if (x.Kind == "task") foreach (string k in Photos(x)) Uploads.Remove(conn, k);
+            if (x.Kind == "doc" || x.Kind == "need" || x.Kind == "report" || x.Kind == "task") Uploads.Sweep();
+            if (byAdmin) Told(conn, w, x, "kaldırdı", "silindi");
+            else if (x.Community.Length > 0) Log(conn, w.Id, x.Community, "Silindi: " + (S(x.Data, "title") + S(x.Data, "name")));
             return 0;
         });
         return Social.State(ctx, conn);

@@ -247,7 +247,7 @@
     const sel = f.querySelector('input[name="reason"]:checked'), kind = f.dataset.kind, note = f.note.value.trim(), user = f.dataset.user;
     if (user && note.length < 10) return toast('Ne olduğunu kısaca anlat (en az 10 karakter).', 'info');
     const srvPost = kind === 'Gönderi' && /^s\d+$/.test(f.dataset.id);
-    const body = { what: srvPost ? 'post' : user ? 'user' : 'other', target: srvPost ? f.dataset.id.slice(1) : '', user: user ? S.uidOf(user) : 0, label: kind, community: f.comm ? f.comm.value : '', reason: sel ? sel.value : 'Diğer', note };
+    const body = { what: srvPost ? 'post' : kind === 'Mesaj' ? 'message' : user ? 'user' : 'other', target: srvPost ? f.dataset.id.slice(1) : kind === 'Mesaj' ? f.dataset.id : '', user: user ? S.uidOf(user) : 0, label: kind, community: f.comm ? f.comm.value : '', reason: sel ? sel.value : 'Diğer', note };
     run('add:report', async () => { if (shot) { const u = await S.uploadPhoto(shot); if (!u.ok) return u; body.shot = u.key; } return S.itemSave('report', body); }, { close: true, msg: 'Şikâyetin iletildi' });
   };
   A['mod-act'] = (el) => act(el.dataset.id, el.dataset.do, {}, { msg: `Şikâyet sonuçlandı: ${el.dataset.do}` });
@@ -355,6 +355,111 @@
     S.load(false);
   };
   A['notif-read-all'] = () => run('notices', () => S.noticesRead(0), { msg: 'Tüm bildirimler okundu' });
+
+  /* ---------- site yöneticisi: başkasının paylaştığını düzenleme ve silme ---------- */
+  const dayOf = (ts) => { const d = new Date(ts), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+  const clockOf = (ts) => { const d = new Date(ts), p = (n) => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+  // Alan: [ad, etiket, tür, seçenek]. Tür: t metin · a uzun metin · n sayı · d gün · dt gün ve saat · s liste · c onay kutusu
+  const EDIT = {
+    needs: ['İhtiyacı', [['title', 'Başlık', 't', 80], ['category', 'Tür', 't', 30], ['desc', 'Açıklama', 'a', 500], ['goal', 'Hedef miktar', 'n', 100000], ['deadline', 'Son tarih', 'd']]],
+    listings: ['İlanı', [['title', 'Başlık', 't', 80], ['desc', 'Açıklama', 'a', 600], ['type', 'Tür', 's', ['İş', 'Staj', 'Yarı zamanlı', 'Gönüllü']], ['mode', 'Çalışma şekli', 's', ['Yerinde', 'Hibrit', 'Uzaktan']], ['city', 'Şehir', 't', 30], ['deadline', 'Son başvuru', 'd']]],
+    ads: ['Reklamı', [['title', 'Başlık', 't', 60], ['text', 'Metin', 'a', 220], ['url', 'Bağlantı', 't', 300], ['cta', 'Düğme', 's', ['İncele', 'Menüyü gör', 'Rezervasyon', 'Kirala', 'Randevu al', 'Hemen al', 'Kayıt ol']]]],
+    trainings: ['Eğitimi', [['title', 'Eğitim adı', 't', 80], ['desc', 'Açıklama', 'a', 400], ['start', 'Tarih ve saat', 'dt'], ['hours', 'Süre (saat)', 'n', 40], ['seats', 'Kontenjan', 'n', 1000]]],
+    projects: ['Projeyi', [['title', 'Proje adı', 't', 70], ['desc', 'Açıklama', 'a', 500]]],
+    magazines: ['Sayıyı', [['title', 'Başlık', 't', 70], ['issue', 'Sayı', 't', 30], ['intro', 'Giriş yazısı', 'a', 800]]],
+    pages: ['Sayfayı', [['name', 'Sayfa adı', 't', 40], ['category', 'Kategori', 't', 40], ['city', 'Şehir', 't', 30], ['desc', 'Açıklama', 'a', 400], ['noPhoto', 'Logoyu kaldır', 'c', 'photo'], ['noCover', 'Kapak fotoğrafını kaldır', 'c', 'cover']]],
+    pledges: ['Desteği', [['note', 'Not', 'a', 400]]],
+    ratings: ['Yorumu', [['text', 'Yorum', 'a', 500]]],
+    docs: ['Belgeyi', [['title', 'Başlık', 't', 60]]],
+    promos: ['Öne çıkarmayı', null], reports: ['Şikâyeti', null], feedback: ['Geri bildirimi', null], tasks: ['İşi', null]
+  };
+  const listOf = (k) => (k === 'pages' ? Object.values(state.pages) : k === 'pledges' ? state.needs.flatMap((n) => n.pledges || []) : k === 'ratings' ? state.events.flatMap((e) => e.ratings || []) : state[k] || []);
+  function locate(id) { for (const k of Object.keys(EDIT)) { const x = listOf(k).find((y) => y.id === id); if (x) return { k, x }; } return null; }
+  function editField([name, label, type, opt], x) {
+    const id = 'ae-' + name, v = x[name] === '—' ? '' : x[name] ?? '';
+    if (type === 'c') return x[opt] ? `<label class="check"><input type="checkbox" name="${name}">${label}</label>` : '';
+    const lab = `<label for="${id}">${label}</label>`;
+    if (type === 'a') return `<div class="field">${lab}<textarea class="textarea" id="${id}" name="${name}" maxlength="${opt}" style="min-height:100px">${esc(v)}</textarea></div>`;
+    if (type === 's') return `<div class="field">${lab}<select class="select" id="${id}" name="${name}">${opt.map((o) => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`;
+    if (type === 'dt') return `<div class="field">${lab}<div class="row" style="gap:8px"><input class="input" type="date" id="${id}" name="${name}" value="${dayOf(v)}" required><input class="input" type="time" name="${name}-time" value="${clockOf(v)}" aria-label="Saat" required></div></div>`;
+    return `<div class="field">${lab}<input class="input" id="${id}" name="${name}" ${type === 'n' ? `type="number" inputmode="numeric" min="1" max="${opt}" value="${v}"` : type === 'd' ? `type="date" value="${dayOf(v)}" required` : `maxlength="${opt}" value="${esc(v)}"`}></div>`;
+  }
+  A['adm-edit'] = (el) => {
+    const hit = locate(el.dataset.id); if (!hit || !K.siteAdmin() || !EDIT[hit.k][1]) return;
+    openModal({ title: EDIT[hit.k][0] + ' düzenle', form: 'adm-edit', formAttrs: `data-id="${esc(hit.x.id)}"`,
+      body: `<div class="stack">${EDIT[hit.k][1].map((f) => editField(f, hit.x)).join('')}<p class="xs muted" style="margin:0">Site yöneticisi olarak düzenliyorsun. Sahibine bildirim gider ve denetim kaydına yazılır.</p></div>`,
+      foot: '<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>' });
+  };
+  // Başkasının belgesi kişi sayfasıyla gelir; işlemden sonra o sayfa yeniden istenir
+  const docsAgain = (k, x) => { if (k !== 'docs') return; state.docs = state.docs.filter((d) => d.id !== x.id || d.owner === state.me); delete UI.personAt[x.owner]; };
+  F['adm-edit'] = (f) => {
+    const hit = locate(f.dataset.id); if (!hit) return closeModal();
+    const body = {};
+    for (const [name, , type] of EDIT[hit.k][1]) {
+      const i = f.elements[name]; if (!i) continue;
+      if (type === 'c') body[name] = i.checked;
+      else if (type === 'n') body[name] = Math.floor(+i.value || 0);
+      else if (type === 'd' || type === 'dt') {
+        const old = hit.x[name], time = type === 'dt' ? f.elements[name + '-time'].value : '23:59';
+        if (!i.value || !time) return toast('Tarih seç.', 'info');
+        // Değişmeyen tarih olduğu gibi gider: geçmişte kalan kaydın diğer alanları da düzenlenebilsin
+        body[name] = i.value === dayOf(old) && (type === 'd' || time === clockOf(old)) ? old : new Date(`${i.value}T${time}`).getTime();
+      } else body[name] = i.value.trim();
+    }
+    run('edit:' + hit.x.id, () => S.itemEdit(hit.x.id, body), { close: true, msg: 'Değişiklikler kaydedildi', done: () => docsAgain(hit.k, hit.x) });
+  };
+  A['adm-del'] = (el) => {
+    const hit = locate(el.dataset.id); if (!hit || !K.siteAdmin()) return;
+    const what = EDIT[hit.k][0], name = hit.x.title || hit.x.name || hit.x.subject || hit.x.target || '', r = parseHash();
+    const to = hit.k === 'projects' && r.name === 'proje' ? '#/projeler' : hit.k === 'magazines' && r.name === 'edergi' ? '#/edergi' : '';
+    const extra = { needs: 'Gönderisi ve gelen destek kayıtları da silinir. ', projects: 'Proje grubu sohbeti de silinir. ', pledges: hit.x.status === 'approved' ? 'Onaylanan miktar ihtiyacın çubuğundan düşülür. ' : '' }[hit.k] || '';
+    ask(what + ' sil', `${name ? `<b>${esc(name)}</b> silinsin mi? ` : 'Bu kayıt silinsin mi? '}${extra}Bu işlem geri alınamaz.`, 'Sil', hit.x.id, { to, msg: 'Silindi', done: () => docsAgain(hit.k, hit.x) });
+  };
+  // Üyenin profilinde paylaştıkları (yönetici paneli › Üyeler › Bilgi)
+  A['adm-profile'] = () => {
+    const u = UI.adm.member; if (!u) return;
+    openModal({ title: 'Profili düzenle', form: 'adm-profile', formAttrs: `data-id="${u.id}"`, body: `<div class="stack"><p class="small" style="margin:0"><b>${esc(u.name)}</b> · @${esc(u.username)}</p><div class="field"><label for="ap-bio">Hakkında yazısı</label><textarea class="textarea" id="ap-bio" name="bio" maxlength="160">${esc(u.bio || '')}</textarea></div>${u.photo ? '<label class="check"><input type="checkbox" name="noPhoto">Profil fotoğrafını kaldır</label>' : ''}${u.cover ? '<label class="check"><input type="checkbox" name="noCover">Kapak fotoğrafını kaldır</label>' : ''}<p class="xs muted" style="margin:0">Üyeye bildirim gider ve denetim kaydına yazılır.</p></div>`,
+      foot: '<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">Kaydet</button>' });
+  };
+  F['adm-profile'] = (f) => {
+    const x = f.elements, id = +f.dataset.id;
+    run('profile:' + id, () => S.call('admin-profile', { user: id, bio: x.bio.value.trim(), noPhoto: !!(x.noPhoto && x.noPhoto.checked), noCover: !!(x.noCover && x.noCover.checked) }), { close: true, msg: 'Profil güncellendi', done: () => { delete UI.personAt['x' + id]; S.load(true); } });
+  };
+
+  /* ---------- site yöneticisi: yapılacaklar listesi ---------- */
+  const TASK_PHOTOS = 6;
+  let tk = null;   // açık pencere: { id, photos: [{ key, src }] ya da [{ blob, src }] }
+  const taskPhotos = () => { const b = $('#tk-photos'); if (b) setHTML(b, tk.photos.map((p, i) => `<span class="task-photo"><img src="${esc(p.src)}" alt="Fotoğraf ${i + 1}"><button type="button" class="task-photo-x" data-action="task-photo-del" data-i="${i}" aria-label="${i + 1}. fotoğrafı kaldır">${icon('x', 'ico-sm')}</button></span>`).join('') + (tk.photos.length < TASK_PHOTOS ? `<label class="btn btn-sm">${icon('image', 'ico-sm')}Fotoğraf ekle<input type="file" class="sr-only" accept="image/jpeg,image/png,image/webp" multiple data-change="task-photos"></label>` : '')); };
+  function taskModal(x) {
+    tk = { id: x ? x.id : '', photos: x ? x.photos.slice() : [] };
+    openModal({ title: x ? 'İşi düzenle' : 'Yeni iş', form: 'task-save', body: `<div class="stack"><div class="field"><label for="tk-title">Yapılacak iş *</label><input class="input" id="tk-title" name="title" maxlength="120" required value="${esc(x ? x.title : '')}" autocomplete="off"></div><div class="field"><label for="tk-note">Not</label><textarea class="textarea" id="tk-note" name="note" maxlength="1000">${esc(x ? x.note : '')}</textarea></div><div class="field"><span class="label">Fotoğraflar <span class="muted">(en fazla ${TASK_PHOTOS})</span></span><div class="task-photos" id="tk-photos"></div></div></div>`,
+      foot: `<button type="button" class="btn" data-action="close-modal">Vazgeç</button><button class="btn btn-primary">${x ? 'Kaydet' : 'Ekle'}</button>` });
+    taskPhotos();
+  }
+  A['task-new'] = () => taskModal(null);
+  A['task-edit'] = (el) => { const x = find('tasks', el.dataset.id); if (x) taskModal(x); };
+  A['task-photo-del'] = (el) => { if (tk) { tk.photos.splice(+el.dataset.i, 1); taskPhotos(); } };
+  A['task-photo'] = (el) => { const x = find('tasks', el.dataset.id); if (x) X.openLightbox(x.photos.map((p) => ({ src: p.src, alt: x.title, caption: x.title })), +el.dataset.i); };
+  A['task-toggle'] = (el) => { const x = find('tasks', el.dataset.id); if (x) act(x.id, x.done ? 'open' : 'done', {}, { msg: x.done ? 'İş yeniden açıldı' : 'İş tamamlandı' }); };
+  CH['task-photos'] = async (el) => {
+    const files = [...(el.files || [])], cur = tk; el.value = ''; if (!cur) return;
+    for (const file of files) {
+      if (cur.photos.length >= TASK_PHOTOS) { toast(`En fazla ${TASK_PHOTOS} fotoğraf eklenebilir`, 'info'); break; }
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { toast('Yalnızca JPG, PNG ya da WebP yüklenebilir', 'info'); continue; }
+      if (file.size > 10 * 1024 * 1024) { toast('Görsel 10 MB sınırını aşıyor', 'info'); continue; }
+      try { const blob = await S.cleanPhoto(file); cur.photos.push({ blob, src: URL.createObjectURL(blob) }); } catch (e) { toast('Görsel okunamadı', 'info'); }
+    }
+    if (tk === cur) taskPhotos();
+  };
+  F['task-save'] = (f) => {
+    const title = f.elements.title.value.trim(), note = f.elements.note.value.trim(), cur = tk; if (!cur) return closeModal();
+    if (title.length < 2) return toast('Yapılacak işi yaz.', 'info');
+    run('task', async () => {
+      // Yüklenen fotoğraf anahtarını saklar: kayıt başarısız olursa yeniden denemede ikinci kez yüklenmez
+      for (const p of cur.photos) if (!p.key) { const u = await S.uploadPhoto(p.blob); if (!u.ok) return u; p.key = u.key; }
+      return S.itemSave('task', { ...(cur.id ? { id: cur.id } : {}), title, note, photos: cur.photos.map((p) => p.key) });
+    }, { close: true, msg: cur.id ? 'İş güncellendi' : 'İş eklendi' });
+  };
 
   /* ---------- mesajlar ---------- */
   const openConv = () => { const f = $('form[data-form="chat"]'); return f ? state.conversations.find((c) => c.id === f.dataset.id) : null; };

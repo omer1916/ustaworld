@@ -42,10 +42,10 @@
      kayıt formu yanıtları, üye listeleri) diske yazılmaz; her açılışta sunucudan yeniden gelir. Böylece ortak
      bilgisayarda çıkış yapıldıktan sonra geride kalmaz. Kullanıcının kendi taslak ve belgeleri yerelde durur. */
   // Hesap modunda bu listelerin tamamı sunucudan gelir: açılışta boşaltılır, tarayıcıya da yazılmaz (sync.js doldurur)
-  const SERVER_LISTS = ['ads', 'promos', 'needs', 'listings', 'trainings', 'projects', 'magazines', 'tags', 'followedTags', 'formTemplates', 'reports', 'audit', 'feedback', 'stories', 'conversations', 'notifications', 'docs', 'tagAlerts', 'schedule'];
+  const SERVER_LISTS = ['ads', 'promos', 'needs', 'listings', 'trainings', 'projects', 'magazines', 'tags', 'followedTags', 'formTemplates', 'reports', 'audit', 'feedback', 'stories', 'conversations', 'notifications', 'docs', 'tagAlerts', 'schedule', 'tasks'];
   function dropServerData(s) {
     SERVER_LISTS.forEach((k) => { s[k] = []; });
-    s.pages = {}; s.myPage = '';
+    s.pages = {}; s.myPage = ''; s.myReqs = {};
     s.connections = { incoming: [], sent: [], suggestions: [], friends: [], followers: [] };
     s.academics = (s.academics || []).filter((a) => a.id === 'akme');
     s.sitePages = { ...window.SEED().sitePages, team: [], domain: '' };

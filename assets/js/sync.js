@@ -27,6 +27,7 @@
     let j = null;
     try { j = await r.json(); } catch (e) { /* JSON değil */ }
     if (!j || typeof j !== 'object') j = { ok: false, error: 'Sunucudan beklenmeyen bir yanıt geldi.' };
+    if (typeof j.status === 'string') j.state = j.status;     // sunucunun kendi "status" alanı (üyelik durumu) HTTP koduyla ezilmesin
     j.status = r.status;
     if (r.status === 401) { window.Auth.logout(true); }   // oturum sunucuda bitmiş: girişe dön
     return j;
@@ -200,13 +201,15 @@
     all('tag').forEach((x) => keys(x, 'member').forEach((k) => { const u = state.users[k]; if (u && !u.tags.includes(iid(x.id))) u.tags.push(iid(x.id)); }));
     state.formTemplates = all('template').map((x) => ({ id: iid(x.id), srv: true, community: x.community, name: x.data.name, fields: x.data.fields || [], questions: x.data.questions || [] })).reverse();
 
-    state.reports = all('report').map((x) => ({ id: iid(x.id), srv: true, target: x.data.target, preview: x.data.preview || '', reason: x.data.reason, risk: x.data.reason, priority: x.data.priority, reporter: userKey(x.owner), user: x.data.user ? userKey(x.data.user) : '', post: x.data.post ? 's' + x.data.post : '', shot: photoOf(x.data.shot), community: x.community, ts: x.ts, status: x.data.verdict || 'Bekliyor' }));
+    state.reports = all('report').map((x) => ({ id: iid(x.id), srv: true, target: x.data.target, preview: x.data.preview || '', reason: x.data.reason, risk: x.data.reason, priority: x.data.priority, reporter: userKey(x.owner), user: x.data.user ? userKey(x.data.user) : '', post: x.data.post ? 's' + x.data.post : '', shot: photoOf(x.data.shot), community: x.community, ts: x.ts, status: x.data.verdict || 'Bekliyor', msg: x.data.msg || 0, message: x.data.message || '', place: x.data.place || '', file: photoOf(x.data.file), fileName: x.data.fileName || '', pdf: !!x.data.pdf }));
+    // Yapılacaklar listesi: yalnızca site yöneticilerine gelir
+    state.tasks = all('task').map((x) => ({ id: iid(x.id), srv: true, by: userKey(x.owner), title: x.data.title, note: x.data.note || '', photos: (x.data.photos || []).map((f) => ({ key: f.key, src: photoOf(f.src) })), done: x.status === 'done', doneBy: x.data.doneBy ? userKey(x.data.doneBy) : '', doneAt: x.data.doneAt || 0, ts: x.ts }));
     state.feedback = all('feedback').map((x) => ({ id: iid(x.id), srv: true, from: userKey(x.owner), role: x.data.role, community: x.community, category: x.data.category, subject: x.data.subject, text: x.data.text, reply: x.data.reply || '', status: x.status, ts: x.ts }));
     state.audit = all('audit').map((x) => ({ ts: x.ts, who: userKey(x.owner), text: x.data.text + (K.C(x.community) ? ' · ' + K.C(x.community).name : '') }));
     state.docs = state.docs.filter((x) => x.owner !== state.me).concat(all('doc').map((x) => ({ id: iid(x.id), srv: true, owner: state.me, cat: x.data.cat, title: x.data.title, name: x.data.name, size: x.data.size, src: photoOf(x.data.key), ts: x.ts })));
 
     state.events.forEach((e) => { e.ratings = []; });
-    all('rating').forEach((x) => { const e = K.E(x.ref); if (e) e.ratings.push({ user: userKey(x.owner), stars: x.data.stars, text: x.data.text || '', ts: x.updated || x.ts }); });
+    all('rating').forEach((x) => { const e = K.E(x.ref); if (e) e.ratings.push({ id: iid(x.id), user: userKey(x.owner), stars: x.data.stars, text: x.data.text || '', ts: x.updated || x.ts }); });
     COMMUNITIES.forEach((id) => {
       const c = K.C(id); if (!c) return;
       const f = (all('comm').find((x) => x.community === id) || { data: {} }).data;
@@ -293,6 +296,7 @@
     applyPeople(d);
     applyEvents(d.events);
     COMMUNITIES.forEach((id) => applyMembership(id, d.memberships[id] || '', d.memberCounts[id] || 0));
+    state.myReqs = d.requests || {};
     applyItems(d);
     applySocial(d);
     applyNotices(d.notices);
@@ -338,7 +342,8 @@
   }
   async function editPost(p, f) {
     const d = await call('post-edit', { id: serverId(p), text: f.text, visibility: f.visibility, location: f.location, feeling: f.feeling, media: f.media || [] });
-    if (d.ok) putPost(d.post);
+    // Yöneticinin düzenlediği gönderi artık ona görünmüyorsa sunucu gönderiyi döndürmez
+    if (d.ok) { if (d.post) putPost(d.post); else state.posts = state.posts.filter((x) => x.id !== p.id); }
     return d;
   }
   async function deletePost(p) {
@@ -351,8 +356,10 @@
     if (d.ok) putPost(d.post);
     return d;
   }
-  async function join(id) { const d = await call('join', { community: id }); if (d.ok) applyMembership(id, d.status, d.count); return d; }
-  async function leave(id) { const d = await call('leave', { community: id }); if (d.ok) applyMembership(id, d.status, d.count); return d; }
+  async function join(id) { const d = await call('join', { community: id }); if (d.ok) applyMembership(id, d.state, d.count); return d; }
+  async function leave(id) { const d = await call('leave', { community: id }); if (d.ok) applyMembership(id, d.state, d.count); return d; }
+  // Yalnızca bekleyen isteği geri çeker; istek bu arada onaylandıysa üyelik kalır (d.state 'member' döner)
+  async function withdraw(id) { const d = await call('leave', { community: id, pending: true }); if (d.ok) { applyMembership(id, d.state, d.count); K.save(true); } return d; }
   async function rsvp(id, status, answers) {
     const d = await call('rsvp', { event: id, status, answers: answers || null });
     if (d.ok) { applyRsvp(id, d); K.save(true); }
@@ -364,6 +371,7 @@
   const itemSave = (kind, body) => manage('item-save', { ...body, kind });
   const itemAct = (id, act, body) => manage('item-act', { ...body, id, act });
   const itemDel = (id) => manage('item-del', { id });
+  const itemEdit = (id, body) => manage('item-edit', { ...body, id });      // site yöneticisi
   // Kişisel ayarlar sırayla gönderilir; hızlı ardışık değişikliklerde eskisi yenisini ezmesin
   let prefsQ = Promise.resolve();
   const prefs = (body) => { const go = () => call('prefs-set', body); prefsQ = prefsQ.then(go, go); return prefsQ; };
@@ -589,5 +597,5 @@
   const admin = (op, body) => call('admin-' + op, body || {});
 
   const conv = (key) => state.conversations.find((c) => c.srv && c.kind === 'user' && c.with === key);
-  window.Sync = { call, merge, manage, personKey, uidOf, itemSave, itemAct, itemDel, prefs, dismissed, adHit, people, person, conv, chatSend, chatTo, chatOlder, chatRead, chatMute, noticesRead, active, admin, onCommunity, onEvent, load, pending, cleanPhoto, uploadPhoto, isServerPost, createPost, editPost, deletePost, like, join, leave, rsvp, memberDecide, modSet, leadAssign, eventDecide, eventCreate, eventEdit, eventDelete, eventSocial };
+  window.Sync = { withdraw, itemEdit, call, merge, manage, personKey, uidOf, itemSave, itemAct, itemDel, prefs, dismissed, adHit, people, person, conv, chatSend, chatTo, chatOlder, chatRead, chatMute, noticesRead, active, admin, onCommunity, onEvent, load, pending, cleanPhoto, uploadPhoto, isServerPost, createPost, editPost, deletePost, like, join, leave, rsvp, memberDecide, modSet, leadAssign, eventDecide, eventCreate, eventEdit, eventDelete, eventSocial };
 })();
