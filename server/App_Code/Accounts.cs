@@ -95,16 +95,16 @@ public static class Accounts
         }
     }
 
-    // Asıl yönetici web.config'ten, atanan yönetici panelden gelir; ikisi de yalnızca e-posta doğrulanmışsa geçerlidir
-    public static bool IsOwner(User u) { return u.EmailVerified && Teams.IsSiteAdmin(u.Email); }
-    public static bool IsAdmin(User u) { return IsOwner(u) || (u.EmailVerified && u.Granted); }
+    // Site yöneticisi web.config'ten, admin etiketi (yalnızca izler) panelden gelir; ikisi de e-posta doğrulanmışsa geçerlidir
+    public static bool IsAdmin(User u) { return u.EmailVerified && Teams.IsSiteAdmin(u.Email); }
+    public static bool IsTagged(User u) { return u.EmailVerified && u.Granted && !IsAdmin(u); }
 
     // Tarayıcıya gönderilen hesap bilgisi: şifre özeti ve kilit sayaçları hiçbir zaman gönderilmez
     public static Dictionary<string, object> Public(User u)
     {
         Dictionary<string, object> d = new Dictionary<string, object>();
         d["name"] = u.Name; d["username"] = u.Username; d["email"] = u.Email; d["city"] = u.City; d["dept"] = u.Dept;
-        d["phone"] = u.Phone; d["role"] = u.Role; d["eduKind"] = u.EduKind; d["siteAdmin"] = IsAdmin(u); d["siteOwner"] = IsOwner(u); d["studentNo"] = u.StudentNo;
+        d["phone"] = u.Phone; d["role"] = u.Role; d["eduKind"] = u.EduKind; d["siteAdmin"] = IsAdmin(u); d["adminTag"] = IsTagged(u); d["studentNo"] = u.StudentNo;
         d["grad"] = u.Grad; d["gradYear"] = u.GradYear; d["club"] = u.Club; d["note"] = u.Note;
         d["emailVerified"] = u.EmailVerified; d["seeded"] = false;
         d["created"] = Api.Ms(u.CreatedAt); d["lastLogin"] = Api.Ms(u.LastLoginAt); d["prevLogin"] = Api.Ms(u.PrevLoginAt);

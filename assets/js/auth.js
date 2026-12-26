@@ -75,9 +75,9 @@
   if (mode === 'account' && session()) {
     api('me').then((res) => {
       if (res.ok && res.account) {
-        const was = !!(auth && auth.account && auth.account.siteAdmin);
+        const may = (a) => (a && a.siteAdmin ? 2 : a && a.adminTag ? 1 : 0), was = may(auth && auth.account);
         auth = { account: res.account }; writeAuth();
-        if (was !== !!res.account.siteAdmin && window.App) window.App.render();   // yetki değişti: menü yenilensin
+        if (was !== may(res.account) && window.App) window.App.render();   // yetki değişti: menü yenilensin
         return;
       }
       if (res.status === 401) { clearLocal(); flash('Oturumun sona erdi. Tekrar giriş yap.'); go('#/giris'); }

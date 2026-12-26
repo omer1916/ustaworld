@@ -1625,15 +1625,23 @@
   }
 
   /* ---------- site yöneticisi paneli: sunucudaki gerçek veriler (server/App_Code/Admin.cs) ---------- */
+  // Admin etiketinde panelin değiştiren düğme ve formları kaldırılır; işlemleri sunucu zaten reddeder
+  const LOOK_OK = ['adm-refresh', 'adm-page', 'adm-user', 'toggle-menu', 'task-photo', 'report-shot', 'ad-preview'];
+  function lookOnly() {
+    document.querySelectorAll('main form').forEach((f) => { if (f.dataset.form !== 'adm-search') f.remove(); });
+    document.querySelectorAll('main [data-action]').forEach((b) => { if (!LOOK_OK.includes(b.dataset.action)) b.remove(); });
+  }
   V.yonetici = (r) => {
     const title = 'Yönetici paneli';
     const top = (p, extra = '') => `<div class="page-head"><div><h1>${title}</h1><p>${p}</p></div>${extra}</div>`;
-    if (!K.siteAdmin()) return { title, html: top('Site yöneticisine özel alan.') + `<div class="card">${empty('lock', 'Bu alan site yöneticisine özel', 'Yönetici hesabıyla giriş yaptığında açılır.', '<a class="btn btn-primary" href="#/akis">Ana sayfaya dön</a>')}</div>` };
-    if (!K.isAcademic()) return { title, html: top('Şu an kişisel sayfandasın.') + `<div class="card">${empty('shield', 'Yönetici paneline geç', 'Site ve topluluk yönetimi yönetici görünümünde açılır.', '<button class="btn btn-primary" data-action="set-role" data-role="akademisyen">Yönetici paneline geç</button>')}</div>` };
+    const look = K.siteViewer();   // admin etiketi: yalnızca izler
+    if (!K.siteAdmin() && !look) return { title, html: top('Site yöneticisine özel alan.') + `<div class="card">${empty('lock', 'Bu alan site yöneticisine özel', 'Yönetici hesabıyla giriş yaptığında açılır.', '<a class="btn btn-primary" href="#/akis">Ana sayfaya dön</a>')}</div>` };
+    if (!look && !K.isAcademic()) return { title, html: top('Şu an kişisel sayfandasın.') + `<div class="card">${empty('shield', 'Yönetici paneline geç', 'Site ve topluluk yönetimi yönetici görünümünde açılır.', '<button class="btn btn-primary" data-action="set-role" data-role="akademisyen">Yönetici paneline geç</button>')}</div>` };
     const a = UI.adm, wait = (n) => (n ? ` (${n})` : '');
     const TB = [['genel', 'Genel durum'], ['yapilacak', 'Yapılacaklar' + wait((state.tasks || []).filter((x) => !x.done).length)], ['uyeler', 'Üyeler'], ['topluluklar', 'Topluluklar' + wait(pendingAll())], ['sponsorlar', 'Sponsorlar'],
       ['reklam', 'Reklam & öne çıkarma' + wait(state.ads.concat(state.promos).filter((x) => x.status === 'review').length)], ['sikayet', 'Şikâyetler' + wait(state.reports.filter((x) => x.status === 'Bekliyor').length)],
       ['geri', 'Geri bildirimler' + wait(state.feedback.filter((x) => x.status !== 'resolved').length)], ['sayfalar', 'Kurumsal sayfalar'], ['denetim', 'Denetim kayıtları']];
+    if (look) TB.splice(TB.findIndex(([k]) => k === 'sayfalar'), 1);   // bu sekme yalnızca düzenleme formudur
     const tab = TB.some(([k]) => k === r.q.get('tab')) ? r.q.get('tab') : 'genel';
     const cid = tab === 'topluluklar' && C(r.q.get('c')) ? r.q.get('c') : '', key = cid + '|' + (/^20\d\d-\d\d$/.test(r.q.get('ay') || '') ? r.q.get('ay') : '');
     if (tab === 'topluluklar' && r.q.get('c') && !cid) r.q.delete('c');
@@ -1658,12 +1666,12 @@
       const date = (ts) => (ts ? new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }).format(ts) : '—');
       body = `<form class="card card-pad row" data-form="adm-search" style="gap:8px;flex-wrap:wrap"><label class="sr-only" for="adm-q">Üye ara</label><input class="input grow" id="adm-q" name="q" type="search" maxlength="60" value="${esc(a.q)}" placeholder="Ad, kullanıcı adı, e-posta ya da öğrenci no" style="min-width:200px"><button class="btn btn-primary">Ara</button></form>
         <section class="card"><div class="card-head"><h2>Üyeler <span class="muted small">(${num(data.total)})</span></h2></div>
-        ${data.users.length ? `<div class="table-wrap"><table style="min-width:820px"><thead><tr><th>Ad</th><th>E-posta</th><th>Tür</th><th>Bölüm</th><th>Kayıt</th><th>Son giriş</th><th aria-label="İşlemler"></th></tr></thead><tbody>${data.users.map((u) => `<tr><td><b>${esc(u.name)}</b><span class="xs muted" style="display:block">@${esc(u.username)}</span></td><td>${esc(u.email)}${u.verified ? '' : ' <span class="badge amber">Doğrulanmadı</span>'}</td><td>${u.admin ? `<span class="badge green">${u.owner ? 'Asıl yönetici' : 'Yönetici'}</span>` : u.kind === 'personel' ? 'Personel' : u.kind === 'sponsor' ? 'Sponsor' : 'Öğrenci'}</td><td>${esc(u.dept || '—')}</td><td>${date(u.created)}</td><td>${date(u.last)}</td><td><div class="stack" style="gap:6px;min-width:96px">${u.admin ? '' : `<button class="btn btn-sm btn-danger" data-action="adm-user-del" data-id="${u.id}" aria-label="${esc(u.name)} adlı üyeyi sil">Üyeyi sil</button>`}<button class="btn btn-sm" data-action="adm-user" data-id="${u.id}" aria-label="${esc(u.name)} bilgileri">Bilgi</button></div></td></tr>`).join('')}</tbody></table></div>` : empty('users', 'Üye bulunamadı', 'Aramayı değiştirip tekrar dene.')}
+        ${data.users.length ? `<div class="table-wrap"><table style="min-width:820px"><thead><tr><th>Ad</th><th>E-posta</th><th>Tür</th><th>Bölüm</th><th>Kayıt</th><th>Son giriş</th><th aria-label="İşlemler"></th></tr></thead><tbody>${data.users.map((u) => `<tr><td><b>${esc(u.name)}</b><span class="xs muted" style="display:block">@${esc(u.username)}</span></td><td>${esc(u.email)}${u.verified ? '' : ' <span class="badge amber">Doğrulanmadı</span>'}</td><td>${u.admin ? 'Site yöneticisi' : u.tag ? '<span class="badge green">Admin</span>' : u.kind === 'personel' ? 'Personel' : u.kind === 'sponsor' ? 'Sponsor' : 'Öğrenci'}</td><td>${esc(u.dept || '—')}</td><td>${date(u.created)}</td><td>${date(u.last)}</td><td><div class="stack" style="gap:6px;min-width:96px">${u.admin ? '' : `<button class="btn btn-sm btn-danger" data-action="adm-user-del" data-id="${u.id}" aria-label="${esc(u.name)} adlı üyeyi sil">Üyeyi sil</button>`}<button class="btn btn-sm" data-action="adm-user" data-id="${u.id}" aria-label="${esc(u.name)} bilgileri">Bilgi</button></div></td></tr>`).join('')}</tbody></table></div>` : empty('users', 'Üye bulunamadı', 'Aramayı değiştirip tekrar dene.')}
         ${last ? `<div class="row card-pad" style="gap:8px;justify-content:center"><button class="btn btn-sm" data-action="adm-page" data-page="${data.page - 1}" ${data.page ? '' : 'disabled'}>Önceki</button><span class="small muted">${data.page + 1} / ${last + 1}</span><button class="btn btn-sm" data-action="adm-page" data-page="${data.page + 1}" ${data.page < last ? '' : 'disabled'}>Sonraki</button></div>` : ''}</section>`;
     } else body = r.q.get('c') ? commStat(data, a.over) : commStats(data);
     return { title, layout: 'wide',
-      html: top('Üyeler, topluluklar ve site durumu.', `<div class="btn-row"><button class="btn" data-action="compose" data-type="announcement" data-community="*">${icon('plus', 'ico-sm')}Duyuru yap</button><button class="btn" data-action="adm-refresh">${icon('refresh', 'ico-sm')}Yenile</button><button class="btn btn-primary" data-action="set-role" data-role="uye">Kişisel sayfama geç</button></div>`) + tabs(TB, tab, '#/yonetici') + `<div class="stack">${body}</div>`,
-      after: () => { if ((!extra || tab === 'sponsorlar') && !data && !a.busy && !a.error) UI.admLoad(need); } };
+      html: top(look ? 'Yalnızca izleme: her şeyi görürsün, değişiklik yapamazsın.' : 'Üyeler, topluluklar ve site durumu.', `<div class="btn-row"><button class="btn" data-action="compose" data-type="announcement" data-community="*">${icon('plus', 'ico-sm')}Duyuru yap</button><button class="btn" data-action="adm-refresh">${icon('refresh', 'ico-sm')}Yenile</button><button class="btn btn-primary" data-action="set-role" data-role="uye">Kişisel sayfama geç</button></div>`) + tabs(TB, tab, '#/yonetici') + `<div class="stack">${body}</div>`,
+      after: () => { if (look) lookOnly(); if ((!extra || tab === 'sponsorlar') && !data && !a.busy && !a.error) UI.admLoad(need); } };
   };
   // Ay anahtarı (yıl*12+ay) ve Türkçe ay adı: aylık puan raporları için
   const monthKey = (ts) => { const d = new Date(ts); return d.getFullYear() * 12 + d.getMonth(); };

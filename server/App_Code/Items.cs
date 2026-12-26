@@ -291,7 +291,7 @@ public static class Items
        Her tür için yalnızca kişinin görebileceği kayıtlar seçilir. */
     public static void AddTo(Dictionary<string, object> r, SqlConnection conn, int me, Dictionary<string, string> roles, HashSet<int> ids)
     {
-        bool admin = Teams.IsAdminUser(conn, me);
+        bool admin = Teams.IsAdminUser(conn, me), viewer = admin || Teams.IsViewer(conn, me);   // viewer: admin etiketi, yalnızca görür
         int page = PageOf(conn, me);
         List<string> mine = new List<string>(roles.Keys);
         Dictionary<int, Dictionary<string, object>> byId = new Dictionary<int, Dictionary<string, object>>();
@@ -314,7 +314,7 @@ public static class Items
                 "OR (i.Kind = 'doc' AND i.OwnerId = @me)) x " +
                 "WHERE x.N <= CASE x.Kind WHEN 'rating' THEN 2000 WHEN 'pledge' THEN 1000 WHEN 'tag' THEN 300 WHEN 'audit' THEN 100 WHEN 'task' THEN 500 ELSE 200 END ORDER BY x.Id DESC";
             cmd.Parameters.AddWithValue("@me", me);
-            cmd.Parameters.Add("@admin", SqlDbType.Bit).Value = admin;
+            cmd.Parameters.Add("@admin", SqlDbType.Bit).Value = viewer;
             cmd.Parameters.Add("@u", SqlDbType.VarChar, 40).Value = "u" + me;
             cmd.Parameters.Add("@p", SqlDbType.VarChar, 40).Value = "p" + (page > 0 ? page : -1);
             using (SqlDataReader rd = cmd.ExecuteReader())
@@ -323,11 +323,13 @@ public static class Items
                     Item x = Read(rd);
                     Dictionary<string, object> o = new Dictionary<string, object>();
                     int owner = x.Owner;
+                    // Bildirilen özel mesajları admin etiketi görmez; yalnızca site yöneticisi
+                    if (x.Kind == "report" && viewer && !admin && x.Owner != me && x.Data.ContainsKey("message")) continue;
                     // Şikâyet edeni yalnızca site yöneticisi görür
                     if (x.Kind == "report" && !admin && x.Owner != me) owner = 0;
                     o["id"] = x.Id; o["kind"] = x.Kind; o["owner"] = owner; o["community"] = x.Community; o["ref"] = x.Ref; o["status"] = x.Status;
                     o["ts"] = Api.Ms(rd.GetDateTime(8)); o["updated"] = Api.Ms(rd.GetDateTime(9)); if (x.Ends.HasValue) o["ends"] = Api.Ms(x.Ends);
-                    if (x.Kind == "ad" && (x.Owner == me || admin)) { o["views"] = rd.GetInt32(10); o["clicks"] = rd.GetInt32(11); }
+                    if (x.Kind == "ad" && (x.Owner == me || viewer)) { o["views"] = rd.GetInt32(10); o["clicks"] = rd.GetInt32(11); }
                     foreach (string k in new string[] { "photo", "cover", "shot", "key", "file" })
                         if (x.Data.ContainsKey(k)) x.Data[k] = People.Src(S(x.Data, k));
                     if (x.Kind == "task")

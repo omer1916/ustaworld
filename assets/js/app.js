@@ -90,6 +90,7 @@
     if (K.isBrand()) acc.push(['sayfa:kuzey', '#/sayfa/' + K.BRAND_PAGE, 'chart', 'Sayfam & istatistik']);
     const boss = K.siteAdmin() && K.isAcademic();
     if (boss) acc.push(['yonetici', '#/yonetici', 'shield', 'Yönetici paneli', pending + V.pendingAll()]);
+    if (K.siteViewer()) acc.push(['yonetici', '#/yonetici', 'shield', 'Yönetici paneli (izleme)']);
     if (K.isManager() && !K.siteAdmin()) acc.push(['yonetim', '#/yonetim', 'shield', K.manageLabel(), pending]);
     if (!boss && K.isAcademic()) acc.push(['akademisyen', '#/akademisyen', 'school', 'Akademisyen paneli']);
     if (K.isSite()) acc.push(['admin-out', '#/admin', 'lock', 'Yönetici oturumu']);
@@ -621,23 +622,23 @@
     const name = (id) => (C(id) ? C(id).name : id);
     const ROLE = { advisor: 'danışman', leader: 'lider', moderator: 'moderatör' };
     const row = (k, v) => `<div><dt>${k}</dt><dd>${esc(v || '—')}</dd></div>`;
-    const kind = u.siteAdmin ? 'Site yöneticisi' : u.eduKind === 'personel' ? 'Personel' : u.eduKind === 'sponsor' ? 'Sponsor' : u.grad ? 'Mezun' : 'Öğrenci';
+    const kind = u.siteAdmin ? 'Site yöneticisi' : u.adminTag ? 'Admin (izleme)' : u.eduKind === 'personel' ? 'Personel' : u.eduKind === 'sponsor' ? 'Sponsor' : u.grad ? 'Mezun' : 'Öğrenci';
     UI.adm.member = u;
     openModal({ title: 'Üye bilgisi', body: `<div class="stack">
       <div><b style="font-size:18px">${esc(u.name)}</b> <span class="badge ${u.emailVerified ? 'green' : 'amber'}">${u.emailVerified ? 'Doğrulandı' : 'Doğrulanmadı'}</span><div class="small muted">@${esc(u.username)} · ${kind}</div></div>
       <dl class="kv">${row('E-posta', u.email)}${row('Telefon', u.phone)}${row('Öğrenci no', u.studentNo)}${row('Bölüm', u.dept)}${row('Şehir', u.city)}${u.grad ? row('Mezuniyet yılı', u.gradYear) : ''}${row('Kayıt tarihi', day(u.created))}${row('Son giriş', day(u.lastLogin))}
       ${row('Topluluklar', u.communities.map((c) => name(c.id) + (c.status === 'pending' ? ' (onay bekliyor)' : '')).join(', '))}${row('Görevler', Object.keys(u.roles).map((c) => `${name(c)} (${ROLE[u.roles[c]] || u.roles[c]})`).join(', '))}
       ${row('Gönderi', String(n.posts))}${row('Katıldığı etkinlik', String(n.events))}${row('Yaptığı şikâyet', String(n.reports))}</dl>
-      ${u.note ? `<div><b class="small">Kayıt notu</b><p class="small" style="margin:4px 0 0;overflow-wrap:anywhere">${esc(u.note)}</p></div>` : ''}</div>`, foot: `<button class="btn" data-action="close-modal">Kapat</button>${K.siteOwner() && !u.siteOwner && u.eduKind !== 'sponsor' && (u.siteAdmin || u.emailVerified) ? `<button class="btn${u.siteAdmin ? ' btn-danger' : ''}" data-action="adm-set">${icon('shield', 'ico-sm')}${u.siteAdmin ? 'Yöneticiliği al' : 'Yönetici yap'}</button>` : ''}${u.siteAdmin ? '' : `<button class="btn btn-primary" data-action="adm-profile">${icon('edit', 'ico-sm')}Profili düzenle</button>`}` });
+      ${u.note ? `<div><b class="small">Kayıt notu</b><p class="small" style="margin:4px 0 0;overflow-wrap:anywhere">${esc(u.note)}</p></div>` : ''}</div>`, foot: `<button class="btn" data-action="close-modal">Kapat</button>${K.siteAdmin() && !u.siteAdmin && u.eduKind !== 'sponsor' && u.emailVerified ? `<button class="btn${u.adminTag ? ' btn-danger' : ''}" data-action="adm-set">${icon('shield', 'ico-sm')}${u.adminTag ? 'Admin etiketini al' : 'Admin etiketi ver'}</button>` : ''}${u.siteAdmin || !K.siteAdmin() ? '' : `<button class="btn btn-primary" data-action="adm-profile">${icon('edit', 'ico-sm')}Profili düzenle</button>`}` });
   };
-  // Yönetici etiketi: yalnızca asıl yönetici verir ve alır
+  // Admin etiketi: yönetici panelini yalnızca izler
   A['adm-set'] = () => {
     const u = UI.adm.member; if (!u) return;
-    const on = !u.siteAdmin;
-    confirmModal({ title: on ? 'Yönetici yap' : 'Yöneticiliği al', text: on ? `<b>${esc(u.name)}</b> (${esc(u.email)}) yönetici panelinin tamamını görür; paylaşımları düzenleyip silebilir, üye silebilir. Başkasına yetki veremez, özel sohbetleri göremez. İstediğin zaman geri alabilirsin.` : `<b>${esc(u.name)}</b> artık yönetici panelini açamaz. Hesabı silinmez.`, ok: on ? 'Yönetici yap' : 'Yetkiyi al', danger: !on, onOk: async () => {
+    const on = !u.adminTag;
+    confirmModal({ title: on ? 'Admin etiketi ver' : 'Admin etiketini al', text: on ? `<b>${esc(u.name)}</b> (${esc(u.email)}) yönetici panelini yalnızca izler: üye listesini, istatistikleri, şikâyetleri ve kayıtları görür, hiçbir şeyi değiştiremez ya da silemez. İstediğin zaman geri alabilirsin.` : `<b>${esc(u.name)}</b> artık yönetici panelini açamaz. Hesabı silinmez.`, ok: on ? 'Etiketi ver' : 'Etiketi al', danger: !on, onOk: async () => {
       const res = await window.Sync.admin('set', { user: u.id, on });
       if (!res.ok) return toast(res.error, 'info');
-      UI.adm.users = null; UI.adm.error = ''; window.Sync.load(true); render({ keepScroll: true }); toast(on ? 'Yönetici yetkisi verildi' : 'Yönetici yetkisi alındı');
+      UI.adm.users = null; UI.adm.error = ''; window.Sync.load(true); render({ keepScroll: true }); toast(on ? 'Admin etiketi verildi' : 'Admin etiketi alındı');
     } });
   };
   A['adm-user-del'] = (el) => {

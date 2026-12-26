@@ -2,7 +2,7 @@
 // Yetki her istekte sunucuda yeniden hesaplanır; tarayıcının söylediği rol dikkate alınmaz.
 //   advisor   : yönetici panelinden atanan ya da web.config "Advisors" ayarındaki @uludag.edu.tr personeli; lideri öğrenci numarasıyla atar
 //   (site yöneticisi) : web.config "SiteAdmins" ayarındaki, kodla doğrulanmış e-postalar; bütün topluluklarda advisor yetkisi
-//   (atanan yönetici) : site yöneticisinin panelden yetki verdiği hesaplar (dbo.SiteAdmins); aynı yetkiler, ama kimseye yetki veremez
+//   (admin etiketi) : site yöneticisinin panelden etiket verdiği hesaplar (dbo.SiteAdmins); paneli yalnızca izler, hiçbir şeyi değiştiremez
 //   leader    : üyelik başvurularını onaylar, moderatör atar, etkinlik kayıtlarını onaylar
 //   moderator : etkinlik kayıtlarını görür ve onaylar, bekleyen başvuruları görür
 using System;
@@ -50,8 +50,7 @@ public static class Teams
         return false;
     }
 
-    // web.config'teki asıl yönetici: yönetici yetkisini yalnızca o verip alabilir
-    public static bool IsOwner(SqlConnection conn, int me)
+    public static bool IsAdminUser(SqlConnection conn, int me)
     {
         using (SqlCommand cmd = new SqlCommand("SELECT Email FROM dbo.Users WHERE Id = @me AND EmailVerified = 1", conn))
         {
@@ -60,13 +59,15 @@ public static class Teams
         }
     }
 
-    public static bool IsAdminUser(SqlConnection conn, int me)
+    // Yönetici panelini görebilir mi: site yöneticisi ya da admin etiketli hesap. Yalnızca OKUMA işlemlerinde kullanılır;
+    // değişiklik yapan her işlem IsAdminUser ister.
+    public static bool IsViewer(SqlConnection conn, int me)
     {
-        return IsOwner(conn, me) || GrantedAdmins(conn).Contains(me);
+        return IsAdminUser(conn, me) || Tagged(conn).Contains(me);
     }
 
-    // Panelden yetki verilen, e-postası doğrulanmış hesaplar
-    public static HashSet<int> GrantedAdmins(SqlConnection conn)
+    // Admin etiketi verilen, e-postası doğrulanmış hesaplar
+    public static HashSet<int> Tagged(SqlConnection conn)
     {
         HashSet<int> ids = new HashSet<int>();
         using (SqlCommand cmd = new SqlCommand("SELECT s.UserId FROM dbo.SiteAdmins s JOIN dbo.Users u ON u.Id = s.UserId WHERE u.EmailVerified = 1", conn))
@@ -74,10 +75,10 @@ public static class Teams
         return ids;
     }
 
-    // Asıl ve atanan bütün site yöneticileri
+    // Site yöneticilerinin hesapları
     public static HashSet<int> AdminIds(SqlConnection conn)
     {
-        HashSet<int> ids = GrantedAdmins(conn);
+        HashSet<int> ids = new HashSet<int>();
         foreach (string part in (ConfigurationManager.AppSettings["SiteAdmins"] ?? "").Split(';'))
         {
             if (part.Trim().Length == 0) continue;

@@ -1,5 +1,5 @@
 ﻿// Ustaworld · site yöneticisi paneli (#/yonetici): genel durum, üye listesi, üye bilgisi ve silme, topluluk ve sponsor istatistikleri, danışman atama
-// Her işlemde yetki yeniden denetlenir (Teams.IsAdminUser): web.config "SiteAdmins" e-postaları ve panelden yetki verilenler (dbo.SiteAdmins).
+// Her işlemde yetki yeniden denetlenir (Teams.IsAdminUser): web.config "SiteAdmins" e-postaları değişiklik yapabilir; admin etiketliler (dbo.SiteAdmins) yalnızca okur (Teams.IsViewer).
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -17,9 +17,18 @@ public static class Admin
         return me;
     }
 
+    // Yalnızca okuyan işlemler: admin etiketi de yeter. Etiketliyse true döner.
+    private static bool Look(HttpContext ctx, SqlConnection conn)
+    {
+        int me = Api.RequireUser(ctx, conn);
+        if (Teams.IsAdminUser(conn, me)) return false;
+        if (!Teams.IsViewer(conn, me)) throw new ApiException(403, Api.Err("Bu alan yalnızca site yöneticisine açık."));
+        return true;
+    }
+
     public static object Overview(HttpContext ctx, SqlConnection conn)
     {
-        Require(ctx, conn);
+        Look(ctx, conn);
         return Summary(conn);
     }
 
@@ -60,13 +69,13 @@ public static class Admin
 
     public static object Users(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        Require(ctx, conn);
+        Look(ctx, conn);
         string q = Api.Clean(Api.Str(d, "q"), 60);
         int page;
         if (!int.TryParse(Api.Str(d, "page"), out page) || page < 0 || page > 10000) page = 0;
         string like = "%" + q.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
         List<object> list = new List<object>();
-        HashSet<int> granted = Teams.GrantedAdmins(conn);
+        HashSet<int> granted = Teams.Tagged(conn);
         int total;
         using (SqlCommand cmd = new SqlCommand(
             "SELECT COUNT(*) FROM dbo.Users u WHERE " + Match + "; " +
@@ -86,8 +95,8 @@ public static class Admin
                     u["id"] = rd.GetInt32(0); u["username"] = rd.GetString(1); u["name"] = rd.GetString(2); u["email"] = rd.GetString(3);
                     u["dept"] = rd.GetString(4); u["studentNo"] = rd.GetString(5); u["kind"] = rd.GetString(6); u["verified"] = rd.GetBoolean(7);
                     u["created"] = Api.Ms(rd.GetDateTime(8)); u["last"] = rd.IsDBNull(9) ? 0 : Api.Ms(rd.GetDateTime(9));
-                    u["owner"] = rd.GetBoolean(7) && Teams.IsSiteAdmin(rd.GetString(3));
-                    u["admin"] = (bool)u["owner"] || granted.Contains(rd.GetInt32(0));
+                    u["admin"] = rd.GetBoolean(7) && Teams.IsSiteAdmin(rd.GetString(3));
+                    u["tag"] = !(bool)u["admin"] && granted.Contains(rd.GetInt32(0));
                     list.Add(u);
                 }
             }
@@ -109,10 +118,11 @@ public static class Admin
     // Üyenin bilgi kartı: hesap bilgileri, toplulukları, görevleri ve içerik sayıları
     public static object UserInfo(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        Require(ctx, conn);
+        bool tagged = Look(ctx, conn);
         Accounts.User u = Member(conn, d);
         Dictionary<string, object> p = Accounts.Public(u);
         p.Remove("algo"); p["id"] = u.Id;
+        if (tagged) { p["phone"] = ""; p["note"] = ""; }   // telefon ve kayıt notunu yalnızca site yöneticisi görür
         List<object> comms = new List<object>();
         Dictionary<string, object> n = new Dictionary<string, object>();
         using (SqlCommand cmd = new SqlCommand(
@@ -160,16 +170,15 @@ public static class Admin
         return r;
     }
 
-    // Yönetici yetkisi verir ya da alır. Yalnızca web.config'teki asıl yönetici yapabilir; asıl yöneticinin yetkisi buradan alınamaz.
+    // Admin etiketi verir ya da alır. Etiketli hesap paneli yalnızca izler.
     public static object AdminSet(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
         int me = Require(ctx, conn);
-        if (!Teams.IsOwner(conn, me)) throw new ApiException(403, Api.Err("Yönetici yetkisini yalnızca asıl site yöneticisi verebilir."));
         Accounts.User u = Member(conn, d);
         bool on = Api.Bool(d, "on");
-        if (Accounts.IsOwner(u)) throw new ApiException(400, Api.Err("Asıl site yöneticisinin yetkisi buradan değiştirilemez."));
+        if (Accounts.IsAdmin(u)) throw new ApiException(400, Api.Err("Bu hesap zaten site yöneticisi."));
         if (on && !u.EmailVerified) throw new ApiException(400, Api.Err("Önce üyenin e-postasını doğrulaması gerekiyor."));
-        if (on && u.EduKind == "sponsor") throw new ApiException(400, Api.Err("Sponsor hesabı yönetici yapılamaz."));
+        if (on && u.EduKind == "sponsor") throw new ApiException(400, Api.Err("Sponsor hesabına admin etiketi verilemez."));
         int n;
         using (SqlCommand cmd = new SqlCommand(on
             ? "INSERT INTO dbo.SiteAdmins (UserId, ById) SELECT @u, @me WHERE NOT EXISTS (SELECT 1 FROM dbo.SiteAdmins WITH (UPDLOCK, HOLDLOCK) WHERE UserId = @u)"
@@ -181,11 +190,11 @@ public static class Admin
         }
         if (n > 0)
         {
-            Items.Log(conn, me, "", "@" + u.Username + (on ? " hesabına site yöneticisi yetkisi verildi" : " hesabının site yöneticisi yetkisi alındı"));
-            People.Notice(conn, u.Id, "community", on ? "Sana site yöneticisi yetkisi verildi. Sayfayı yenileyip Yönetici paneline geçebilirsin." : "Site yöneticisi yetkin kaldırıldı.", on ? "#/yonetici" : "#/profil", me, "");
+            Items.Log(conn, me, "", "@" + u.Username + (on ? " hesabına admin etiketi verildi" : " hesabının admin etiketi alındı"));
+            People.Notice(conn, u.Id, "community", on ? "Sana admin etiketi verildi. Sayfayı yenileyince hesap menüsünden yönetici panelini izleyebilirsin." : "Admin etiketin kaldırıldı.", on ? "#/yonetici" : "#/profil", me, "");
         }
         Dictionary<string, object> r = new Dictionary<string, object>();
-        r["ok"] = true; r["admin"] = on;
+        r["ok"] = true; r["tag"] = on;
         return r;
     }
 
@@ -285,7 +294,7 @@ public static class Admin
     // Bütün topluluklar: üye, aylık etkinlik ve katılım sayıları
     public static object Communities(HttpContext ctx, SqlConnection conn)
     {
-        Require(ctx, conn);
+        Look(ctx, conn);
         List<object> list = new List<object>();
         foreach (KeyValuePair<string, Stat> kv in Stats(conn)) list.Add(StatOut(kv.Key, kv.Value));
         Dictionary<string, object> r = new Dictionary<string, object>();
@@ -296,7 +305,7 @@ public static class Admin
     // Tek topluluk: en çok katılan üyeler ve etkinlikler; month ("2026-12") verilirse yalnızca o ay
     public static object Community(HttpContext ctx, SqlConnection conn, Dictionary<string, object> d)
     {
-        Require(ctx, conn);
+        Look(ctx, conn);
         string c = Social.CommunityOf(d), month = Api.Str(d, "month");
         DateTime from = FirstMonth(), to = new DateTime(2100, 1, 1);
         if (RxMonth.IsMatch(month))
@@ -356,7 +365,7 @@ public static class Admin
 
     public static object Sponsors(HttpContext ctx, SqlConnection conn)
     {
-        Require(ctx, conn);
+        Look(ctx, conn);
         List<object> list = new List<object>();
         Dictionary<int, Dictionary<string, object>> by = new Dictionary<int, Dictionary<string, object>>();
         Dictionary<int, HashSet<string>> comms = new Dictionary<int, HashSet<string>>();
